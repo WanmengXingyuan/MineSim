@@ -1,13 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { mine, stageLabels } from './engine';
-import type { State } from './engine';
+import { jobBlocked, mine, stageLabels } from './engine';
+import type { State, Stope } from './engine';
 
-type Props={state:State;selected:string;onSelect:(id:string)=>void;view:'overview'|'focus';air:boolean;rock:boolean;reset:number};
+type Props={state:State;selected:string;onSelect:(id:string)=>void;view:'overview'|'focus';air:boolean;rock:boolean;reset:number;running?:boolean};
 const palette={ore:0xdba65c,excavated:0x234e60,fill:0x68b7ac,selected:0x9cf8d9};
 type StopeLayout = typeof mine.stopes[number];
 const dipOffset = 26 / 120;
+
+function markedStope(props: Props) {
+  const active = props.state.stopes.find(s => s.job || s.stage==='curing' || s.stage==='ventilating');
+  return (props.view==='overview' && active) || props.state.stopes.find(s => s.id===props.selected)!;
+}
+
+function stageCue(st: Stope, state: State, running: boolean) {
+  const pct=(n:number)=>`${Math.floor(n)}%`;
+  if(st.job){
+    const hold=jobBlocked(state,st);
+    const names={prepare:'采准掘进',drill:'凿岩作业',muck:'出矿运输',fill:'胶结充填'};
+    const details={prepare:'上下通道向矿体延伸',drill:'凿岩台车位于上部工作面',muck:`本车 ${st.truck.cargo} t · 场内 ${Math.round(st.broken)} t`,fill:'充填料由上部送入采空区'};
+    return [`${names[st.job.kind]} ${pct(st.job.progress)}`,hold || (!running?'模拟暂停':details[st.job.kind])];
+  }
+  switch(st.stage){
+    case 'ventilating':return [state.systems.fan?'通风待检':'停风封闭',`污染指数 ${st.contaminant.toFixed(1)} · ${state.systems.fan?(st.contaminant<=mine.simulation.inspectionThreshold?'等待检查放行':'局部残留'):'通风机已停'}`];
+    case 'curing':return [`充填养护 ${pct(st.cure)}`,running?'充填体占据原采空区':'模拟暂停'];
+    case 'complete':return ['充填已验收','采场生产循环完成'];
+    case 'review':return ['养护完成','等待人工验收充填体'];
+    case 'empty':return ['出矿完成','采空区等待充填'];
+    case 'prepared':return ['采准完成','凿岩工作面已连通'];
+    case 'drilled':return ['凿岩完成',st.cleared?'模拟警戒已确认':'等待模拟撤人警戒'];
+    case 'ready':return ['检查已放行',`出矿点待运 ${Math.round(st.broken)} t`];
+    default:return ['待采准','虚线表示拟建作业通道'];
+  }
+}
 
 // x follows strike; z increases into the footwall. The project's world grid is schematic.
 function outlineAt(stope: StopeLayout, fraction: number) {
@@ -56,6 +82,11 @@ function stopeGeometry(stope: StopeLayout, fraction = 1, rubble = false) {
 }
 export default function MineView(props:Props){
   const host=useRef<HTMLDivElement>(null),live=useRef(props);live.current=props;
+  const badge=useRef<HTMLDivElement>(null);
+  const tether=useRef<SVGLineElement>(null);
+  const pin=useRef<SVGCircleElement>(null);
+  const marked=markedStope(props);
+  const [title,detail]=stageCue(marked,props.state,props.running??true);
   const [failed,setFailed]=useState(false);
   const api=useRef<{focus:()=>void}|null>(null);
   useEffect(()=>{
@@ -123,6 +154,16 @@ export default function MineView(props:Props){
       tube([new THREE.Vector3(-73,y,accessZ),new THREE.Vector3(rampX,y,accessZ)],2.4,0x7598a4,oreAccess);
       tube([new THREE.Vector3(rampX,y,accessZ),new THREE.Vector3(rampX,y,rampZ)],2.4,0x7598a4,oreAccess);
     }
+    const globalObjects=scene.children.filter(o=>!(o instanceof THREE.Light) && o!==geology);
+    const dustCanvas=document.createElement('canvas');
+    dustCanvas.width=dustCanvas.height=64;
+    const dustBrush=dustCanvas.getContext('2d')!;
+    const gradient=dustBrush.createRadialGradient(32,32,1,32,32,31);
+    gradient.addColorStop(0,'rgba(255,255,255,0.95)');
+    gradient.addColorStop(.52,'rgba(255,255,255,0.40)');
+    gradient.addColorStop(1,'rgba(255,255,255,0)');
+    dustBrush.fillStyle=gradient;dustBrush.fillRect(0,0,64,64);
+    const dustMap=new THREE.CanvasTexture(dustCanvas);
 
     function tag(text: string, anchor: THREE.Vector3, offset: THREE.Vector3, parent: THREE.Group) {
       const end = anchor.clone().add(offset);
@@ -142,6 +183,7 @@ export default function MineView(props:Props){
     }
 
     const pickTargets: THREE.Mesh[] = [];
+    const passX = -133;
     const workings = mine.stopes.map(s => {
       const group = new THREE.Group(); scene.add(group);
       const volume = stopeGeometry(s);
@@ -155,20 +197,60 @@ export default function MineView(props:Props){
       const drillY = s.y+34;
       const drillCentreZ = s.z+(drillY-s.y)*dipOffset;
       const point = (x:number,y:number,z:number)=>new THREE.Vector3(s.x+x,y,z);
-      const drift = (from: THREE.Vector3,to: THREE.Vector3,color: number) =>
-        tube([from,to],2.5,color,group);
+      const highlight = (color:number)=>new THREE.MeshBasicMaterial({color,depthTest:false,transparent:true,opacity:.96});
+      function heading(y:number,entry:number,face:number,color:number) {
+        const fullLength=entry-face;
+        const heading=box(5.2,4.7,1,s.x,y,entry,color,1,group);
+        const outline=new THREE.Line(new THREE.BufferGeometry().setFromPoints([point(0,y,entry),point(0,y,face)]),
+          new THREE.LineDashedMaterial({color:0x98aab7,dashSize:2.5,gapSize:2,transparent:true,opacity:.8,depthTest:false}));
+        outline.computeLineDistances(); group.add(outline);
+        return (fraction:number)=>{
+          const length=fullLength*fraction;
+          heading.visible=length>0;
+          heading.position.z=entry-length/2;
+          heading.scale.z=length;
+          outline.visible=fraction<1;
+        };
+      }
       // A footwall access drift feeds the upper transverse drilling drive. At the
       // bottom the drawpoint discharges directly into the modeled vehicle route.
-      drift(point(0,drillY,accessZ),point(0,drillY,drillCentreZ+14),0x7999a7);
-      drift(point(0,drillY,drillCentreZ+14),point(0,drillY,drillCentreZ-12),0xc5d9df);
-      box(5,5,34-s.z+5,s.x,s.level,(34+s.z)/2,0xa1b8c0,1,group);
+      const upperHeading=heading(drillY,accessZ,drillCentreZ-12,0xb3cbd2);
+      const lowerHeading=heading(s.level,34,s.z,0xa1b8c0);
+      const localRoads=new THREE.Group(); group.add(localRoads);
+      const roadEnd=s.x+36;
+      box(roadEnd-passX,4.7,6,(roadEnd+passX)/2,s.level,34,0x7296a8,1,localRoads);
+      box(9,3,9,passX,s.level,34,0x9a8872,1,localRoads);
+      box(82,4.7,6,s.x,drillY,accessZ,0x7598a4,1,localRoads);
+      // Rock toggle in focus mode exposes short contacts, avoiding the global rock shell.
+      const contacts=new THREE.Group();group.add(contacts);
+      for(const x of [-26,26]){
+        const a=outlineAt(s,.18)[0], b=outlineAt(s,1)[0];
+        tube([point(x,a.y,a.z),point(x,b.y,b.z)],.65,0x89968d,contacts);
+      }
+      const faceCursor=new THREE.Mesh(new THREE.TorusGeometry(4.9,.8,6,24),highlight(0xffcc66));
+      group.add(faceCursor);faceCursor.renderOrder=7;
+      const rig=new THREE.Group();group.add(rig);
+      // Short equipment silhouette and work light indicate the upper working face.
+      box(5,3.1,6.5,0,0,0,0xedb858,1,rig);
+      box(4,2.4,2.5,0,2.2,1.3,0xb1dfe5,1,rig);
+      box(5.3,1.2,6.6,0,-1.8,0,0x354752,1,rig);
+      const lamp=new THREE.Mesh(new THREE.SphereGeometry(1.4,9,8),highlight(0xffec95));lamp.position.set(0,1.2,-3.5);rig.add(lamp);
+      const dust=new THREE.Group();group.add(dust);
+      const dustMat=new THREE.SpriteMaterial({map:dustMap,color:0xf2b178,transparent:true,depthWrite:false,depthTest:false});
+      for(let i=0;i<9;i++){
+        const cloud=new THREE.Sprite(dustMat);
+        cloud.position.set(s.x+Math.sin(i*2.4)*17,s.y+8+(i%3)*9,s.z+Math.cos(i*2.4)*10);
+        cloud.scale.set(16+(i%3)*3,15+(i%3)*3,1);cloud.renderOrder=4; dust.add(cloud);
+      }
+      const delivery=box(2.4,1,2.4,s.x,0,drillCentreZ,0x85e8dc,1,group);
       const mouth = box(9,4,9,s.x,s.level+2,s.z,0xf0bc72,1,group);
       const id = label(s.id,s.x,s.y+53,s.z+14,'#e2dbc6',.8); group.add(id);
       const tags = new THREE.Group(); group.add(tags);
       tag('上部凿岩巷',point(0,drillY,drillCentreZ+2),new THREE.Vector3(16,14,19),tags);
       tag('出矿点',mouth.position,new THREE.Vector3(22,12,10),tags);
       tag('运输巷',point(-25,s.level,34),new THREE.Vector3(-8,9,24),tags);
-      return {group,edge,contents,id,tags,lastFraction:1,lastRubble:false};
+      return {group,edge,contents,id,tags,mouth,upperHeading,lowerHeading,localRoads,contacts,
+        drillY,drillCentreZ,faceCursor,rig,dust,dustMat,delivery,lastFraction:1,lastRubble:false};
     });
     const airGroup=new THREE.Group();scene.add(airGroup);
     const airPath=new THREE.CatmullRomCurve3([new THREE.Vector3(-164,0,44),new THREE.Vector3(-164,-120,44),new THREE.Vector3(-164,-240,44),new THREE.Vector3(-40,-240,44),new THREE.Vector3(90,-240,44),new THREE.Vector3(170,-240,-22),new THREE.Vector3(170,-120,-22),new THREE.Vector3(170,15,-22)],false,'catmullrom',.04);
@@ -180,11 +262,10 @@ export default function MineView(props:Props){
       wheel.rotation.x = Math.PI / 2; wheel.position.set(x,-3,z); truck.add(wheel);
     }
     const skip = box(11,14,11,-164,-369,34,0xf0c16c);
-    const passX = -133;
-    box(6,128,6,passX,-304,34,0x887a66);
-    box(23,17,17,-142,-366,34,0x567b88);
-    tube([new THREE.Vector3(-142,-371,34),new THREE.Vector3(-164,-369,34)],3,0x809da7);
-    label('井底矿仓',-136,-390,42,'#aad4df',1);
+    globalObjects.push(skip,box(6,128,6,passX,-304,34,0x887a66),
+      box(23,17,17,-142,-366,34,0x567b88),
+      tube([new THREE.Vector3(-142,-371,34),new THREE.Vector3(-164,-369,34)],3,0x809da7),
+      label('井底矿仓',-136,-390,42,'#aad4df',1));
     const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let downX=0,downY=0;
     function down(e:PointerEvent){downX=e.clientX;downY=e.clientY;}
     function pick(e:PointerEvent){
@@ -212,19 +293,46 @@ export default function MineView(props:Props){
     }
     api.current={focus};focus();
     const resize=new ResizeObserver(()=>{const w=el.clientWidth,h=el.clientHeight;if(!w||!h)return;renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();});resize.observe(el);
+    const anchor=new THREE.Vector3(),screenAnchor=new THREE.Vector3(),curedTint=new THREE.Color(0x99d7bd);
     let frame=0,airTime=0,lastSimTime=0;
-    function draw(){const p=live.current;geology.visible=p.rock;airGroup.visible=p.air;
+    function draw(){const p=live.current;
+      const local = p.view==='focus';
+      const target=markedStope(p);
+      globalObjects.forEach(o=>{o.visible=!local;});
+      geology.visible=p.rock&&!local;
+      airGroup.visible=p.air&&!local&&p.state.systems.fan;
       if(p.state.systems.fan)airTime+=Math.max(0,p.state.time-lastSimTime);lastSimTime=p.state.time;
       particles.forEach((m,i)=>m.position.copy(airPath.getPointAt((airTime*.075+i/particles.length)%1)));
-      const local = p.view==='focus';
-      ore.visible = !local;
       workings.forEach((part,i)=>{
         const st=p.state.stopes[i], meta=mine.stopes[i];
         const chosen=st.id===p.selected;
         part.group.visible=!local || chosen;
-        part.tags.visible=local && chosen;
-        part.id.visible=!local;
+        part.tags.visible=local && chosen && !st.job && st.stage==='planned';
+        part.id.visible=!local && st.id!==target.id;
         if (!part.group.visible) return;
+        part.contacts.visible=local&&p.rock;
+        part.localRoads.visible=local;
+        const kind=st.job?.kind;
+        const progress=(st.job?.progress??0)/100;
+        const prepared=st.stage!=='planned';
+        const headingFraction=prepared?1:kind==='prepare'?progress:0;
+        part.upperHeading(headingFraction);
+        part.lowerHeading(headingFraction);
+        part.mouth.visible=prepared||headingFraction>.92;
+        part.faceCursor.visible=kind==='prepare'||kind==='drill';
+        const faceZ=THREE.MathUtils.lerp(accessZ,part.drillCentreZ-12,headingFraction);
+        part.faceCursor.position.set(meta.x,part.drillY,faceZ);
+        part.faceCursor.quaternion.copy(camera.quaternion);
+        part.faceCursor.material.color.setHex(kind==='drill'?0xffd55c:0x8ceacc);
+        part.rig.visible=kind==='drill'||st.stage==='prepared';
+        part.rig.position.set(meta.x,part.drillY+3.2,faceZ+12-progress*5);
+        part.faceCursor.scale.setScalar(kind==='drill'?1+.26*Math.sin(progress*12*Math.PI):1);
+
+        const haze=st.contaminant/100;
+        part.dust.visible=st.stage==='ventilating'&&st.contaminant>0.5;
+        part.dustMat.opacity=.5*Math.sqrt(haze);
+        part.dust.position.y=2*Math.sin(airTime*.55);
+        part.dustMat.color.setHex(p.state.systems.fan?0xe9af79:0xc89388);
         const filling=st.job?.kind==='fill';
         const filled=filling || st.stage==='curing'||st.stage==='review'||st.stage==='complete';
         const rubble=!filled && st.broken>0;
@@ -237,13 +345,29 @@ export default function MineView(props:Props){
           mesh.geometry=stopeGeometry(meta,fraction,rubble);
           part.lastFraction=fraction; part.lastRubble=rubble;
         }
-        mesh.material.color.setHex(filled?palette.fill:rubble?0x997047:palette.ore);
+        const topY=THREE.MathUtils.lerp(meta.level+5,meta.y+42,fraction);
+        part.delivery.visible=filling&&fraction<1;
+        const drop=Math.max(0,meta.y+44-topY);
+        part.delivery.position.set(meta.x,topY+drop/2,part.drillCentreZ);
+        part.delivery.scale.y=drop;
+        mesh.material.color.setHex(filled?0x498a95:rubble?0xa27a51:palette.ore);
+        if(filled) {
+          const cured=st.cure/100;
+          mesh.material.color.lerp(curedTint,cured);
+        }
         mesh.material.opacity=local&&!filled&&!rubble?.58:.88;
-        part.edge.material.color.setHex(chosen?palette.selected:filled?palette.fill:palette.ore);
-        part.edge.material.opacity=chosen?.95:.42;
+        const markedHere=st.id===target.id;
+        part.edge.material.color.setHex(markedHere?0xccffe7:chosen?palette.selected:filled?palette.fill:palette.ore);
+        part.edge.material.opacity=markedHere?1:chosen?.95:.42;
+        if(markedHere){
+          anchor.set(meta.x,meta.y+8,meta.z+14);
+          if(kind==='prepare'||kind==='drill'||st.stage==='prepared'||st.stage==='drilled')anchor.copy(part.faceCursor.position);
+          if(kind==='muck'||st.stage==='ready'||st.stage==='empty')anchor.copy(part.mouth.position);
+          if(filled)anchor.set(meta.x,topY,meta.z+(topY-meta.y)*dipOffset);
+        }
       });
       const active = p.state.stopes.find(st => st.job?.kind === 'muck' || st.truck.cargo > 0);
-      truck.visible = Boolean(active);
+      truck.visible = Boolean(active)&&(!local||active?.id===p.selected);
       if (active) {
         const meta = mine.stopes.find(item => item.id === active.id)!;
         const crosscut = 34 - meta.z;
@@ -256,11 +380,65 @@ export default function MineView(props:Props){
       }
       skip.position.y = -369 + 393 * p.state.skip.position;
       skip.material.color.setHex(p.state.skip.cargo > 0 ? 0xf0c16c : 0x82939c);
-      controls.update();renderer.render(scene,camera);frame=requestAnimationFrame(draw);
+      controls.update();renderer.render(scene,camera);
+      if (badge.current&&pin.current&&tether.current) {
+        screenAnchor.copy(anchor).project(camera);
+        const w=renderer.domElement.clientWidth,h=renderer.domElement.clientHeight;
+        const x=(screenAnchor.x+1)*w/2, y=(1-screenAnchor.y)*h/2;
+        const onScreen=screenAnchor.z>=-1&&screenAnchor.z<=1&&x>=0&&x<=w&&y>=0&&y<=h;
+        const boxW=badge.current.offsetWidth, boxH=badge.current.offsetHeight;
+        const bx=THREE.MathUtils.clamp(x>w*.53?x-boxW-32:x+32,6,Math.max(6,w-boxW-6));
+        const by=THREE.MathUtils.clamp(y-45-boxH/2,58,Math.max(58,h-boxH-38));
+        badge.current.style.transform=`translate(${Math.round(bx)}px,${Math.round(by)}px)`;
+        badge.current.style.visibility=onScreen?'visible':'hidden';
+        tether.current.style.visibility=pin.current.style.visibility=onScreen?'visible':'hidden';
+        tether.current.setAttribute('x1',String(x));tether.current.setAttribute('y1',String(y));
+        tether.current.setAttribute('x2',String(x>bx+boxW/2?bx+boxW:bx));tether.current.setAttribute('y2',String(by+boxH/2));
+        pin.current.setAttribute('cx',String(x));pin.current.setAttribute('cy',String(y));
+      }
+      frame=requestAnimationFrame(draw);
     }frame=requestAnimationFrame(draw);
-    return()=>{cancelAnimationFrame(frame);resize.disconnect();controls.dispose();renderer.domElement.removeEventListener('webglcontextlost',loseContext);renderer.domElement.removeEventListener('pointerdown',down);renderer.domElement.removeEventListener('pointerup',pick);scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Line||o instanceof THREE.Sprite){if('geometry' in o)o.geometry.dispose();const materials=Array.isArray(o.material)?o.material:[o.material];materials.forEach(m=>{const mat=m as THREE.MeshStandardMaterial;if(mat.map)mat.map.dispose();m.dispose();});}});renderer.dispose();renderer.domElement.remove();api.current=null;};
+    return()=>{
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      controls.dispose();
+      const canvas=renderer.domElement;
+      canvas.removeEventListener('webglcontextlost',loseContext);
+      canvas.removeEventListener('pointerdown',down);
+      canvas.removeEventListener('pointerup',pick);
+      const textures=new Set<THREE.Texture>();
+      const geometries=new Set<THREE.BufferGeometry>();
+      const materials=new Set<THREE.Material>();
+      scene.traverse(o=>{
+        if(o instanceof THREE.Mesh||o instanceof THREE.Line||o instanceof THREE.Sprite){
+          // Sprite's unit geometry belongs to Three.js and is shared across scenes.
+          if(!(o instanceof THREE.Sprite))geometries.add(o.geometry);
+          for(const material of Array.isArray(o.material)?o.material:[o.material]){
+            materials.add(material);
+            if ('map' in material && material.map instanceof THREE.Texture)textures.add(material.map);
+          }
+        }
+      });
+      textures.forEach(texture=>texture.dispose());
+      geometries.forEach(geometry=>geometry.dispose());
+      materials.forEach(material=>material.dispose());
+      renderer.dispose();
+      renderer.forceContextLoss();
+      canvas.remove();
+      api.current=null;
+    };
   },[failed]);
   useEffect(()=>{api.current?.focus();},[props.view,props.selected,props.reset]);
-  if(failed)return <div className="fallback"><p>当前设备未启用 WebGL，已切换二维采场视图。</p><svg viewBox="0 0 650 430" aria-label="二维矿山剖面"><path d="M60 20V390M60 150H600M60 280H600M60 390H600" stroke="#7a9cab" strokeWidth="9" fill="none"/>{props.state.stopes.map((s,i)=><g key={s.id} onClick={()=>props.onSelect(s.id)} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')props.onSelect(s.id);}} aria-label={`选择 ${s.id}`}><rect x={110+i%3*160} y={i<3?170:300} width="115" height="70" rx="5" fill={s.stage==='complete'?'#5aaf9e':'#9a7447'} stroke={props.selected===s.id?'#9ff4d8':'#65828b'} strokeWidth="3"/><text x={125+i%3*160} y={i<3?200:330} fill="white">{s.id}</text><text x={125+i%3*160} y={i<3?225:355} fill="white">{stageLabels[s.stage]}</text></g>)}</svg></div>;
-  return <div className="three-host" ref={host}/>;
+  if(failed)return <div className="fallback"><p>三维绘图不可用或连接中断，当前使用二维采场图。</p><p role="note">{marked.id} · {title} · {detail}</p><svg viewBox="0 0 650 430" aria-label="二维矿山剖面"><path d="M60 20V390M60 150H600M60 280H600M60 390H600" stroke="#7a9cab" strokeWidth="9" fill="none"/>{props.state.stopes.map((s,i)=><g key={s.id} onClick={()=>props.onSelect(s.id)} role="button" tabIndex={0} onKeyDown={e=>{if(e.key==='Enter')props.onSelect(s.id);}} aria-label={`选择 ${s.id}`}><rect x={110+i%3*160} y={i<3?170:300} width="115" height="70" rx="5" fill={s.stage==='complete'?'#5aaf9e':'#9a7447'} stroke={props.selected===s.id?'#9ff4d8':'#65828b'} strokeWidth="3"/><text x={125+i%3*160} y={i<3?200:330} fill="white">{s.id}</text><text x={125+i%3*160} y={i<3?225:355} fill="white">{stageLabels[s.stage]}</text></g>)}</svg></div>;
+  return <div className="three-host" ref={host}>
+    <svg aria-hidden="true" width="100%" height="100%" style={{position:'absolute',inset:0,zIndex:1,pointerEvents:'none'}}>
+      <line ref={tether} stroke="#c3ffe0" strokeWidth="1.5" opacity=".94"/>
+      <circle ref={pin} r="3.5" fill="#bdf6d9" stroke="#132e2d" strokeWidth="1.5"/>
+    </svg>
+    <div ref={badge} role="note" aria-label={`${marked.id} · ${title} · ${detail}`}
+      style={{position:'absolute',left:0,top:0,zIndex:1,pointerEvents:'none',visibility:'hidden',border:'1px solid #639989',borderLeft:'3px solid #99e8c5',background:'rgba(10,29,34,.97)',borderRadius:4,padding:'5px 8px',lineHeight:1.45,boxShadow:'0 2px 7px #08191ba6',maxWidth:'58%'}}>
+      <strong style={{display:'block',color:'#defff0',fontSize:13,fontWeight:600}}>{marked.id} · {title}</strong>
+      <span style={{display:'block',color:'#b0cacd',fontSize:12}}>{detail}</span>
+    </div>
+  </div>;
 }

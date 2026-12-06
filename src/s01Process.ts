@@ -2,39 +2,54 @@ import * as T from 'three';
 import {S01_LAYOUT as L} from './s01Layout';
 import {sequence,sectionAt} from './s01Rock';
 import {batchGalleryFixtures} from './s01RenderBudget';
-import {jobBlocked,productionProgress,type State,type Stope} from './engine';
+import {developmentPhase,developmentPhaseProgress,jobBlocked,productionProgress,type State,type Stope} from './engine';
 import {createFaceCarrier,kit} from './productionEquipment';
 import {faceHeight,faceZ,headingSurfaceZ,panelBounds} from './productionBody';
 import {stopeGeology} from './geology';
 import {createReleaseTrace,upperDriftSection} from './productionSection';
 
-export type WorkShot='heading'|'slot'|'rig'|'recovery'|'air'|'draw'|'paste';
+export type WorkShot='heading'|'headingRemote'|'slotRig'|'slot'|'rig'|'recovery'|'air'|'draw'|'paste';
 export function workShot(st:Stope):WorkShot{
-  if(st.stage==='planned')return 'heading';
-  if(st.stage==='prepared')return 'slot';
+  const phase=developmentPhase(st);
+  if(st.stage==='planned')return phase&&phase!=='drilling'?'headingRemote':'heading';
+  if(st.stage==='prepared')return phase==='drilling'?'slotRig':'slot';
   if(st.stage==='cut'||st.job?.kind==='drill')return 'rig';
   if(st.stage==='drilled')return 'recovery';
   if(st.stage==='ventilating')return st.contaminant>61&&st.broken>0?'recovery':'air';
   if(st.stage==='ready')return 'draw';
   return 'paste';
 }
-export const longitudinalShot=(s:WorkShot)=>s==='rig'||s==='slot'||s==='recovery'||s==='paste';
+export const longitudinalShot=(s:WorkShot)=>s==='rig'||s==='slotRig'||s==='slot'||s==='recovery'||s==='paste';
+export function workCaption(st:Stope,shot:WorkShot){
+  const phase=developmentPhase(st);
+  if(phase){
+    const label=st.job?.kind==='cut'?'切割':'掘进';
+    if(phase==='drilling')return label+'作业 · 作业台车凿岩';
+    if(phase==='withdrawn')return '设备已撤离 · 远程观察';
+    if(phase==='blast')return label+'爆破 · 远程观察';
+    return '爆后通风检查 · 远程观察';
+  }
+  return {heading:'采准掌子面',headingRemote:'采准工作面',slotRig:'切割作业位置',slot:'切割空间 · 纵剖',
+    rig:'上分段回采凿岩',recovery:st.stage==='ventilating'?'回采爆破后 · 纵剖':'回采单元 · 纵剖',
+    air:'通风检查点',draw:'底部出矿点',paste:'采空区充填 · 纵剖'}[shot];
+}
 export const panelWorkX=[-3.9,.45,4.55];
 export function workFocus(st:Stope,shot:WorkShot){
-  const {prep,panel,cut}=productionProgress(st);
+  const {headingOpening,panel}=productionProgress(st);
   if(shot==='heading'){
-    const face=faceZ(prep);
+    const face=faceZ(headingOpening);
     return {eye:[2.62,2.12,face+8.05],at:[-.54,1.14,face+3.35],fov:68};
   }
-  if(shot==='rig'){
-    const face=panelWorkX[panel-1];
+  if(shot==='headingRemote')return {eye:[1.62,2.77,23.3],at:[-.12,2.13,12.2],fov:55};
+  if(shot==='rig'||shot==='slotRig'){
+    const face=shot==='slotRig'?-5.75:panelWorkX[panel-1];
     return {eye:[face+1.0,L.upperY+2.06,L.upperOreZ+7.40],at:[face+2.85,L.upperY+1.02,L.upperOreZ-.17],fov:37};
   }
   if(shot==='air')return {eye:[2.25,2.02,10.1],at:[-1.57,2.56,5.75],fov:59};
   if(shot==='draw')return {eye:[2.30,2.38,8.65],at:[-.18,1.35,.23],fov:63};
   if(shot==='slot'){
-    const y=T.MathUtils.clamp(cut*faceHeight,3.5,27),s=sectionAt(y),x=-s.rx*.76;
-    return {eye:[x-3.4,y+2.15,s.z+18.4],at:[x,y,s.z],fov:43};
+    const y=15.5,s=sectionAt(y),x=-s.rx*.76;
+    return {eye:[x-3.4,y+4.9,s.z+46],at:[x,y,s.z],fov:46};
   }
   const aim=shot==='recovery'?[-1.1,0,1.1][panel-1]??0:0;
   return {eye:[aim+4.8,19.6,52.6],at:[aim,15.5,3.24],fov:46};
@@ -93,6 +108,13 @@ export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,m
   const mistMat=new T.SpriteMaterial({map:new T.CanvasTexture(canvas),color:0xc4b39b,depthWrite:false,transparent:true});
   const residue=new T.Group();workPlant.add(residue);
   const rnd=sequence(profile.seed);
+  const devDust=new T.Group();group.add(devDust);
+  const dustMaterial=mistMat.clone();devDust.name='掘进切割爆后浮尘';
+  for(let i=0;i<16;i++){
+    const mote=new T.Sprite(dustMaterial),size=1.1+2.15*rnd();
+    mote.position.set((rnd()-.5)*3.2,(rnd()-.5)*3,(rnd()-.5)*4.0);
+    mote.scale.set(size,size*.85,1);devDust.add(mote);
+  }
   for(let i=0;i<20;i++){
     const puff=new T.Sprite(mistMat),w=1.3+rnd()*2.4;
     puff.position.set((rnd()-.5)*4.9,.9+rnd()*2.8,rnd()*7.3);puff.scale.set(w,w*.76,1);
@@ -128,30 +150,42 @@ export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,m
   batchGalleryFixtures(bulkhead);batchGalleryFixtures(pipework);
   const up=new T.Vector3(0,1,0),axis=new T.Vector3(),top=new T.Vector3(-.56,deliveryY-.64,deliveryZ),end=new T.Vector3();
 
-  function update(st:Stope,state:State,time=state.time,section=false){
-    const p=productionProgress(st),shot=workShot(st);
-    trace.update(st,state,time);header.group.visible=section&&p.prep>.56;
-    const retreat=p.cut*faceHeight>=L.upperY?sectionAt(L.upperY).rx*Math.min(.987,Math.max(.83,.93*profile.widthFactor))*panelBounds[p.released+1]:-10;
-    header.update(p.prep,retreat);faceLamp.visible=!section;
-    rig.group.visible=shot==='heading'&&!section||shot==='rig'||shot==='slot';
+  function update(st:Stope,state:State,time=state.time,section=false,poseSt=st){
+    const p=productionProgress(st),shot=workShot(st),phase=developmentPhase(st);
+    // Smooth motion within the committed phase; switching crews or removing
+    // rock is always tied to the same authoritative snapshot as the ledger.
+    const effectProgress=phase===developmentPhase(poseSt)?developmentPhaseProgress(poseSt):1;
+    trace.update(st,state,time,effectProgress);header.group.visible=section&&p.headingOpening>0;
+    const retreat=p.slotOpening?sectionAt(L.upperY).rx*Math.min(.987,Math.max(.83,.93*profile.widthFactor))*panelBounds[p.released+1]:-10;
+    header.update(p.headingOpening,retreat);faceLamp.visible=!section;
+    rig.group.visible=shot==='heading'&&!section||shot==='rig'||shot==='slotRig';
     if(rig.group.visible){
       const lower=shot==='heading';
-      const face=shot==='slot'?-5.75:panelWorkX[p.panel-1];
-      if(lower){rig.group.position.set(-.90,.05,faceZ(p.prep)+4.60);rig.group.rotation.y=0;}
+      const face=shot==='slotRig'?-5.75:panelWorkX[p.panel-1];
+      if(lower){rig.group.position.set(-.90,.05,faceZ(p.headingOpening)+4.60);rig.group.rotation.y=0;}
       else{rig.group.position.set(face+3.9,L.upperY+.05,L.upperOreZ-.23);rig.group.rotation.y=Math.PI/2;}
       const origin=rig.group.position;
-      rig.pose(lower?p.prep:shot==='slot'?p.cut:p.drill,!lower,Boolean(st.job),lower
-        ?(x,y)=>headingSurfaceZ(p.prep,x+origin.x,y+origin.y,profile.seed%73)-origin.z:undefined);
+      const pose=productionProgress(poseSt);
+      rig.pose(lower?pose.prep:shot==='slotRig'?pose.cut:pose.drill,!lower,Boolean(st.job),lower
+        ?(x,y)=>headingSurfaceZ(p.headingOpening,x+origin.x,y+origin.y,profile.seed%73)-origin.z:undefined);
     }
     workPlant.visible=!section;
-    for(const support of supports)support.g.visible=support.z>faceZ(p.prep,support.upper)+.45;
-    duct.visible=p.prep>=.83;monitor.visible=p.prep>=.82;
+    for(const support of supports)support.g.visible=support.z>faceZ(p.headingOpening,support.upper)+.45;
+    duct.visible=p.headingOpening>0;monitor.visible=p.headingOpening>0;
     telltales.forEach((trail,i)=>{trail.rotation.x=state.systems.fan?1.01+.17*Math.sin(3.4*time+i):0;});
     const haze=st.contaminant/100;
     residue.visible=st.stage==='ventilating'&&haze>.003;
     if(residue.visible){
       mistMat.opacity=.48*Math.sqrt(haze);
       residue.position.z=state.systems.fan?.35*Math.sin(time*.81):0;
+    }
+    devDust.visible=phase==='blast'||phase==='clearance';
+    if(devDust.visible){
+      const u=effectProgress,cut=st.job?.kind==='cut';
+      const spread=phase==='blast'?1+.45*u:1.45+.35*u;
+      devDust.position.set(cut?-6.35:0,cut?13:2.4,cut?3.1:13.7);
+      devDust.scale.set(spread,cut?spread*2.4:spread,spread);
+      dustMaterial.opacity=phase==='blast'?.45-.15*u:.30*(1-u);
     }
     const color=st.stage==='ventilating'?(state.systems.fan?0xffb651:0xc94739):st.inspected?0x79c990:0x657679;
     signal.color.setHex(color);signal.emissive.setHex(color);

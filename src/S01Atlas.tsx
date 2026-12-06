@@ -1,3 +1,4 @@
+import {drawbellRoof,panelWindow,stockpileProfile,MIDDLE_PANEL} from './panelLayout';
 import { stopeStatus } from './stopeStatus';
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -74,7 +75,7 @@ function PlanDrawing({st,grizzly}:{st:Stope;grizzly:State['grizzly']}) {
   const handover=xp(truckLoadX+1.3);
   const carryRoute=`M ${x} ${zp(faceZ)} V ${zp(turnStart)} A ${turnRadius*scale} ${(g.transferZ-turnStart)*scale} 0 0 0 ${xp(turnRadius)} ${z} H ${xp(tipX)}`;
   const active=st.stage==='ready'||st.loader.cargo>0||st.truck.cargo>0||(st.stage==='ventilating'&&st.removed>0);
-  const prepared=productionProgress(st).prep;
+  const prepared=productionProgress(st).headingOpening;
   const loader=loaderPose(st.loader.phase, st.loader.progress);
   // SVG +Y points toward exhibit +Z. The marker's nose initially points up the sheet.
   const markerAngle = 90 - loader.heading * 180 / Math.PI;
@@ -129,7 +130,8 @@ function SectionDrawing({st}:{st:Stope}) {
   const cavity=`M ${draw} ${floor} L ${draw-halfWidth} ${floor+span*.26} L ${centre-halfWidth} ${top} H ${centre+halfWidth} L ${draw+halfWidth} ${floor+span*.26} Z`;
   const fill=production.fill;
   const reserve=st.broken+st.removed+st.solid;
-  const ore=st.solid>0 && production.released<2;
+  const ore=st.solid>0 && production.released<MIDDLE_PANEL;
+  const toeHeight=-span*stockpileProfile(production.released,st.broken,reserve,production.legacyRelease).height(.5);
   const bottomCentre=floor-g.crosscutHeight*scale/2, upperCentre=top-g.crosscutHeight*scale/2;
   const cutAt=(cy:number)=>`M${wall-g.haulWidth*scale/2} ${cy} q0 -15 15 -15 h${g.haulWidth*scale-30} q15 0 15 15 v${g.haulHeight*scale-15} h-${g.haulWidth*scale}z`;
   return <Paper title="沿倾向的 A—A′ 竖剖面" summary="从负X向正X看。上部凿岩巷与下部出矿巷分处两个标高，从右侧下盘通向倾斜的采场。沿走向的车辆运输巷仅见断面。">
@@ -139,11 +141,12 @@ function SectionDrawing({st}:{st:Stope}) {
       <path d={`M ${centre-38} 40 L ${draw-52} 291 M ${centre+51} 40 L ${draw+37} 291`} stroke="#a17e54" opacity=".55" strokeDasharray="5 5" fill="none"/>
       <path d={cavity} fill={ore?`url(#${id}-ore)`:'#0c1a20'} stroke="#d0a26c" strokeWidth="2"/>
       <g clipPath={`url(#${id}-panel)`}>
-        {!ore&&st.broken>0&&<path d={`M ${draw-74} ${floor} l74 ${span*.64*st.broken/reserve} 74 ${-span*.64*st.broken/reserve} Z`} fill={`url(#${id}-broken)`}/>}
+        {ore && production.headingOpening>0 && <rect x={draw-80} y={floor+span*drawbellRoof(.5)} width="160" height={-span*drawbellRoof(.5)} fill="#102027"/>}
+        {st.broken>0&&<path d={`M ${draw-54} ${floor} l54 ${-toeHeight} 54 ${toeHeight} Z`} fill={`url(#${id}-broken)`}/>}
         {fill>0&&<rect x={draw-80} y={floor+span*fill} width="180" height={-span*fill} fill={`url(#${id}-fill)`}/>}
       </g>
-      <Drift path={`M ${wall-(wall-centre)*production.prep} ${upperCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
-      <Drift path={`M ${wall-(wall-draw)*production.prep} ${bottomCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
+      <Drift path={`M ${wall-(wall-centre)*production.headingOpening} ${upperCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
+      <Drift path={`M ${wall-(wall-draw)*production.headingOpening} ${bottomCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
       <path d={cutAt(floor-g.haulHeight*scale+15)} fill="#20313a" stroke="#aebfc1" strokeWidth="2"/>
       <path d={cutAt(top-g.haulHeight*scale+15)} fill="#20313a" stroke="#aebfc1" strokeWidth="2"/>
       {[{height:top,label:geo.upperLevel+' m'},{height:floor,label:geo.level+' m'}].map(({height,label})=><g key={label}>
@@ -164,19 +167,26 @@ function SectionDrawing({st}:{st:Stope}) {
 function ProductionSection({st}:{st:Stope}) {
   const geo=stopeGeology(st.id),p=productionProgress(st);
   const left=57,right=455,top=65,floor=239,width=right-left;
-  const slotEdge=left+.14*width, panelWidth=(right-slotEdge)/p.panels;
+  const slotEdge=left+panelWindow(1).start*width, panelWidth=(right-slotEdge)/p.panels;
   const openEdge=slotEdge+panelWidth*p.released;
   const cavity=`M${left+13} ${top+8} Q92 61 135 67 T238 63 Q308 55 375 64 L${right-12} ${top+3} L${right} 118 L${right-4} 174 L${right-16} 217 L${right-27} ${floor} L${left+12} ${floor} Q44 217 53 164 T${left+13} ${top+8}Z`;
   const mineral='#'+geo.oreColor.toString(16).padStart(6,'0');
-  const pileHeight=Math.min(42,42*st.broken/200);
+  const pile=stockpileProfile(p.released,st.broken,st.solid+st.broken+st.removed,p.legacyRelease);
+  function footprint(low:number,high:number,height:(u:number)=>number) {
+    const curve=Array.from({length:49},(_,i)=>{
+      const u=low+(high-low)*i/48;
+      return `L${left+width*u} ${floor-(floor-top)*height(u)}`;
+    }).join(' ');
+    return `M${left+width*low} ${floor} ${curve} L${left+width*high} ${floor}Z`;
+  }
   function track(y:number) {
     // The crosscuts approach on Z. Seen along Z their mouths project at X=0.
     const x=(left+right)/2;
     return <g>
       <path d={`M${left} ${y}H${right}`} fill="none" stroke="#71838a" strokeDasharray="3 6" opacity=".55"/>
       <path d={`M${x-15} ${y}v-7q0-10 15-10t15 10v7Z`}
-        fill={p.prep===1?'#172e39':'#493f32'} fillOpacity={.16+.84*p.prep}
-        stroke={p.prep===1?'#aec2be':'#b59b73'} strokeDasharray={p.prep===1?undefined:'4 3'} strokeWidth="1.8"/>
+        fill={p.headingOpening===1?'#172e39':'#493f32'} fillOpacity={.16+.84*p.headingOpening}
+        stroke={p.headingOpening===1?'#aec2be':'#b59b73'} strokeDasharray={p.headingOpening===1?undefined:'4 3'} strokeWidth="1.8"/>
     </g>;
   }
   return <Paper title="沿走向的采准切割回采纵剖面" summary={`${st.id}，${geo.sector}。采准 ${Math.round(p.prep*100)}%，切割 ${Math.round(p.cut*100)}%，${p.legacyRelease?'旧版整场回采':'三个回采分区已回采 '+p.released+' 个'}。原位矿石 ${st.solid} 吨，崩落矿石 ${st.broken} 吨。`}>
@@ -188,11 +198,12 @@ function ProductionSection({st}:{st:Stope}) {
       <g clipPath={`url(#${id}-work)`}>
         <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={`url(#${id}-ore)`}/>
         <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={mineral} opacity=".12"/>
-        {p.cut>0 && <rect x={left-8} y={floor-(floor-top+12)*p.cut} width={slotEdge-left+8} height={floor-top+16} fill="#102027"/>}
+        {p.headingOpening>0 && <path d={footprint(0,1,drawbellRoof)} fill="#102027"/>}
+        {p.slotOpening>0 && <rect x={left-8} y={floor-(floor-top+12)*p.slotOpening} width={slotEdge-left+8} height={floor-top+16} fill="#102027"/>}
         {p.released>0 && <rect x={slotEdge-.5} y={top-12} width={openEdge-slotEdge+1} height={floor-top+18} fill="#102027"/>}
         {Array.from({length:p.panels-1},(_,i)=>slotEdge+(i+1)*panelWidth).map(x=><line key={x} x1={x} y1={top} x2={x} y2={floor} stroke="#b8a077" strokeDasharray="5 6" opacity=".8"/>)}
-        {p.cut>0 && <path d={`M${slotEdge} ${floor}V${floor-(floor-top)*p.cut}`} stroke="#b3c4b8" strokeWidth="1.5"/>}
-        {st.broken>0&&<path d={`M${left} ${floor} L${openEdge-panelWidth*.82} ${floor-pileHeight*.45} L${openEdge-panelWidth*.5} ${floor-pileHeight} L${openEdge-panelWidth*.25} ${floor-pileHeight*.7} L${openEdge} ${floor}Z`} fill={`url(#${id}-broken)`}/>}
+        {p.slotOpening>0 && <path d={`M${slotEdge} ${floor}V${floor-(floor-top)*p.slotOpening}`} stroke="#b3c4b8" strokeWidth="1.5"/>}
+        {st.broken>0&&<path d={footprint(pile.low,pile.high,pile.height)} fill={`url(#${id}-broken)`}/>}
         {p.fill>0&&<rect x={left-8} y={floor-(floor-top+15)*p.fill} width={width+16} height={floor-top+19} fill={`url(#${id}-fill)`}/>}
       </g>
       {track(top-7)}{track(floor+6)}

@@ -18,7 +18,8 @@ function topSurface(profile:Profile,exposure:Exposure,lo:number,hi:number,materi
   const mesh=new T.Mesh(geo,material);mesh.castShadow=mesh.receiveShadow=true;mesh.frustumCulled=false;
   const width=Math.min(.987,Math.max(.83,.93*profile.widthFactor));
   function update(y:number){
-    const s=sectionAt(y),stop=exposure==='transverse'?Math.min(.014,hi):hi;
+    const s=sectionAt(y);
+    const stop=exposure==='transverse'?Math.min(.014,hi):hi;
     for(let i=0;i<=count;i++){
       const t=T.MathUtils.lerp(lo,stop,i/count),x=s.rx*t*width,rz=s.rz*Math.sqrt(Math.max(0,1-t*t))*.957;
       const front=exposure==='longitudinal'?.095:rz;
@@ -37,16 +38,12 @@ export function createContents(map:T.Texture,exposure:Exposure,profile:Profile) 
   const oreMat=new T.MeshStandardMaterial({map,vertexColors:true,metalness:.22,roughness:.79,side:T.DoubleSide});
   const driveCompletion={value:0};
   upperOpening(oreMat,driveCompletion);
-  const slotClip=new T.Plane(new T.Vector3(0,1,0),1),fillClip=new T.Plane(new T.Vector3(0,-1,0),0);
-  const starter=oreMat.clone();upperOpening(starter,driveCompletion);starter.clippingPlanes=[slotClip];starter.clipShadows=true;
+  const fillClip=new T.Plane(new T.Vector3(0,-1,0),0);
   const panels=panelBounds.slice(0,-1).map((from,i)=>{
     const geo=productionBody(profile,exposure,from,panelBounds[i+1]);
-    const ore=new T.Mesh(geo,i===0?starter:oreMat);ore.name=i===0?'切割空间内原岩':`第${i}回采单元`;
+    const ore=new T.Mesh(geo,oreMat);ore.name=i===0?'切割空间内原岩':`第${i}回采单元`;
     ore.castShadow=ore.receiveShadow=true;group.add(ore);return ore;
   });
-  const rawFace=new T.MeshStandardMaterial({map,color:profile.oreColor,roughness:.86,side:T.DoubleSide});
-  const slotCrown=topSurface(profile,exposure,panelBounds[0],panelBounds[1],rawFace);
-  group.add(slotCrown.mesh);
   const paste=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.98,side:T.DoubleSide,
     clippingPlanes:[fillClip],clipShadows:true});
   const fill=new T.Mesh(productionBody(profile,exposure,-1,1,0,faceHeight,true),paste);
@@ -61,20 +58,18 @@ export function createContents(map:T.Texture,exposure:Exposure,profile:Profile) 
     mesh.name=upper?'上分段采准掌子面':'底部穿脉掌子面';mesh.castShadow=mesh.receiveShadow=true;
     return {mesh,upper};
   });
-  const pile=brokenOrePile(map);group.add(pile.group);
-  let lastCut=-1,lastFill=-1;
+  const pile=brokenOrePile(map,exposure);group.add(pile.group);
+  let lastFill=-1;
   function update(st:Stope){
-    const p=productionProgress(st);driveCompletion.value=p.prep;
+    const p=productionProgress(st);driveCompletion.value=p.headingOpening;
     for(const {mesh,upper} of plugs){
-      mesh.visible=p.prep<1;mesh.scale.z=Math.max(.002,faceZ(p.prep,upper)-faceZ(1,upper));
+      mesh.visible=p.headingOpening<1;mesh.scale.z=Math.max(.002,faceZ(p.headingOpening,upper)-faceZ(1,upper));
     }
-    panels.forEach((mesh,index)=>{mesh.visible=mesh.geometry.hasAttribute('position')&&(index===0?p.cut<1:index>p.released);});
-    if(p.cut!==lastCut){
-      lastCut=p.cut;slotClip.constant=-p.cut*faceHeight;
-      slotCrown.mesh.visible=p.cut>0&&p.cut<1;
-      if(slotCrown.mesh.visible)slotCrown.update(p.cut*faceHeight);
-    }
-    pile.update(st.broken);
+    panels.forEach((mesh,index)=>{
+      mesh.visible=mesh.geometry.hasAttribute('position')&&(index===0?p.slotOpening<1:index>p.released);
+      if(mesh.morphTargetInfluences)mesh.morphTargetInfluences[0]=p.headingOpening;
+    });
+    pile.update(st.broken,p.panel,p.legacyRelease);
     fill.visible=fillTop.mesh.visible=p.fill>0;
     if(p.fill!==lastFill){
       lastFill=p.fill;fillClip.constant=faceHeight*p.fill;

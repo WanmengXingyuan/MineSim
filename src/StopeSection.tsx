@@ -1,3 +1,4 @@
+import {drawbellRoof,stockpileProfile,MIDDLE_PANEL} from './panelLayout';
 import { stopeStatus } from './stopeStatus';
 import { useId, useState } from 'react';
 import { mine, productionProgress } from './engine';
@@ -42,11 +43,11 @@ function featureDescription(feature: Feature, st: Stope, level: number) {
     case 'ore':
       return `矿体沿倾向向右下延伸。虚线圈出所选采场，顶底边界之外的矿体仍保留在原位。当前${describeMaterial(st)}。`;
     case 'drift':
-      if (st.stage === 'planned') return '采准阶段将下盘的分段巷道与矿体连通。虚线标出拟形成的作业通道。';
+      if (!productionProgress(st).headingOpening) return '采准阶段将下盘的分段巷道与矿体连通。虚线标出拟形成的作业通道。';
       return '上部穿脉巷道连至矿体内的凿岩作业位置。上部和下部通道分别承担作业与出矿功能。';
     case 'cut': {
       const p=productionProgress(st);
-      if(p.cut<1) return p.cut>0?`切割空间已形成 ${Math.floor(p.cut*100)}%。到「回采纵剖」可看它沿高度贯通。`:'切割空间在本切面外，位于沿走向的起始端。上下通道完成采准后才能开始切割。';
+      if(!p.slotOpening) return '切割区位于本切面之外。切割凿岩时矿岩保持原位，切割爆破发生后可在走向纵剖看到切割空间。';
       return `切割空间已贯通。沿走向已回采 ${p.released} / ${p.panels} 个单元。本切面穿过第二区。`;
     }
     case 'drawpoint':
@@ -70,7 +71,7 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     ['curing', 'review', 'complete'].includes(st.stage) ? 1 : 0;
   const pileRatio = Math.min(1, st.broken / reserve);
   // The silhouette indicates inventory change; this view does not calculate fragmented-rock volume.
-  const pileHeight = 130 * Math.sqrt(pileRatio);
+  const pileHeight = (floor-crown)*stockpileProfile(p.released,st.broken,reserve,p.legacyRelease).height(.5);
   const pileShoulder = floor - pileHeight * 0.87;
   const rubble = `M 295 ${floor} L 333 ${pileShoulder + 30 * pileRatio} L 356 ${pileShoulder}
     L 368 ${pileShoulder + 4 * pileRatio} L 388 ${floor - pileHeight} L 410 ${pileShoulder + 5 * pileRatio}
@@ -78,7 +79,7 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     L 495 ${pileShoulder + 31 * pileRatio} L 505 ${floor} Z`;
   const fillTop = floor - (floor - crown) * fillRatio;
   // This transverse slice intersects the middle of the three strike panels.
-  const solidHere=p.released<2 && st.solid>0;
+  const solidHere=p.released<MIDDLE_PANEL && st.solid>0;
 
   function callout(key: Feature, x: number, y: number, path: string, name: string) {
     return <g className={`ss-note ${feature === key ? 'is-selected' : ''}`} onClick={() => onPick(key)}>
@@ -126,7 +127,8 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     <path d={panel} fill="#35494d" />
     <g clipPath={url('panel')}>
       {solidHere && <><path d={panel} fill={oreTone}/><path d={panel} fill={url('ore')}/></>}
-      {!solidHere && st.broken > 0 && <><path d={rubble} fill="#a67441" /><path d={rubble} fill={url('broken')} stroke="#ecd09a" strokeWidth="1.5" /></>}
+      {solidHere && p.headingOpening>0 && <rect x="290" y={floor-(floor-crown)*drawbellRoof(.5)} width="210" height={(floor-crown)*drawbellRoof(.5)} fill="#35494d"/>}
+      {st.broken > 0 && <><path d={rubble} fill="#a67441" /><path d={rubble} fill={url('broken')} stroke="#ecd09a" strokeWidth="1.5" /></>}
       {fillRatio > 0 && <>
         <rect x="290" y={fillTop} width="210" height={floor-fillTop} fill="#76aca1" />
         <rect x="290" y={fillTop} width="210" height={floor-fillTop} fill={url('fill')} />
@@ -140,13 +142,13 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
       <path d="M148 84H356v14H148z" />
       <path d="M148 278h270v16H148z" />
     </g>
-    {p.prep>0 && <g className="ss-drive">
-      <rect x={148} y={84} width={208*p.prep} height={14} fill="#324849"/>
-      <rect x={148} y={278} width={270*p.prep} height={16} fill="#324849"/>
+    {p.headingOpening>0 && <g className="ss-drive">
+      <rect x={148} y={84} width={208*p.headingOpening} height={14} fill="#324849"/>
+      <rect x={148} y={278} width={270*p.headingOpening} height={16} fill="#324849"/>
     </g>}
     {/* The two end-on drifts are in footwall rock. The lower one connects to the hauling level. */}
     {[98, 294].map(bottom => <path key={bottom} d={`M130 ${bottom}v-10a12 12 0 0 1 24 0v10z`} className="ss-end-drift" />)}
-    {p.prep>=1 && <path d="M156 95h194m-194 195h253" className="ss-floor-line" />}
+    {p.headingOpening>=1 && <path d="M156 95h194m-194 195h253" className="ss-floor-line" />}
     {fillRatio > 0 && <path d="M389 276v19m4-19v19" stroke="#367270" strokeWidth="3" />}
     <g className="ss-feature-focus" aria-hidden="true">
       {feature === 'drift' && <rect x="125" y="72" width="237" height="32" rx="7" />}
@@ -185,7 +187,7 @@ export default function StopeSection({ state, selected }: SectionProps) {
     <SectionDrawing st={st} reserve={meta.reserve} level={meta.level} feature={feature} onPick={setFeature} />
     <div className="ss-strike-key" aria-label="本剖面沿走向的位置">
       <small>走向 −X → +X</small>
-      <span className={p.cut===1?'open':''}>切割端</span>
+      <span className={p.slotOpening===1?'open':''}>切割端</span>
       {[1,2,3].map(n=><span key={n} className={`${p.fill>0?'filled':p.released>=n?'open':''} ${n===2?'here':''}`}>{n===2?'Ⅱ · 本切面':['Ⅰ','','Ⅲ'][n-1]}</span>)}
     </div>
     <div className="ss-caption"><span>{stopeStatus(state,st)}</span><strong>{describeMaterial(st)}</strong></div>

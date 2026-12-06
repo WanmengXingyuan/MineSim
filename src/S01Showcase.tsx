@@ -3,14 +3,14 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {State,Stope} from './engine';
-import {breakerSeconds,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge} from './engine';
+import {breakerSeconds,developmentPhase,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge} from './engine';
 import {S01_LAYOUT as L,TIP} from './s01Layout';
 import {createS01Vehicles} from './s01Vehicles';
 import {createContents} from './s01Contents';
 import {rockShell,stoneTexture,sectionAt} from './s01Rock';
 import {addServices} from './s01Services';
-import {createProcessEquipment,workFocus,workShot,longitudinalShot,type WorkShot} from './s01Process';
-import type {Exposure} from './productionBody';
+import {createProcessEquipment,workCaption,workFocus,workShot,longitudinalShot,type WorkShot} from './s01Process';
+import {headingSurfaceZ,type Exposure} from './productionBody';
 import {stopeGeology} from './geology';
 import {createRockBreaker} from './s01Breaker';
 import S01Atlas from './S01Atlas';
@@ -50,8 +50,11 @@ function displayPose(st:Stope,state:State,dt:number):Stope{
   return previewTruckDischarge({...st,loader,truck},dt);
 }
 
-function groundIsClear(x:number,z:number){
-  const cross=Math.abs(x)<L.crosscutWidth/2-.45&&z>2.65&&z<L.transferZ+.5;
+export function nearestWalkZ(x:number,opening:number,seed:number){
+  return opening>=1?2.65:headingSurfaceZ(opening,x,1.76,seed)+.48;
+}
+export function groundIsClear(x:number,z:number,opening:number,seed:number){
+  const cross=Math.abs(x)<L.crosscutWidth/2-.45&&z>=nearestWalkZ(x,opening,seed)&&z<L.transferZ+.5;
   const haul=Math.abs(z-L.transferZ)<L.haulWidth/2-.45&&x>TIP.haulWest+.65&&x<13.8;
   const bay=x>-1.3&&x<9.9&&z>17.1&&z<26.1;
   const passApproach=Math.abs(x-TIP.x)<2.8 && z>=L.transferZ && z<TIP.edgeZ-1.5;
@@ -84,6 +87,7 @@ export default function S01Showcase(props:Props){
   const held=useRef(new Set<Walk>());
   const tools=useRef<{reset:()=>void;station:(location:Station)=>void;wake:()=>void}|null>(null);
   const shot=workShot(stope);
+  const phase=developmentPhase(stope),closed=phase!==null&&phase!=='drilling'||stope.stage==='ventilating';
   useEffect(()=>{
     const host=mount.current;
     if(!host||failed)return;
@@ -159,7 +163,7 @@ export default function S01Showcase(props:Props){
         eye.set(x,y,z);yaw=Math.atan2(ax-x,z-az);pitch=Math.atan2(ay-y,Math.hypot(ax-x,az-z));
         camera.fov=camera.aspect<.85?Math.min(80,focus.fov/camera.aspect):focus.fov;
         camera.zoom=1;camera.updateProjectionMatrix();
-      }else if(shot==='heading'||shot==='slot'){
+      }else if(shot==='heading'){
         eye.x+=focus.eye[0]-lastEye.x;eye.y+=focus.eye[1]-lastEye.y;eye.z+=focus.eye[2]-lastEye.z;
       }
       lastFocus=shot;lastEye.set(focus.eye[0],focus.eye[1],focus.eye[2]);
@@ -199,7 +203,10 @@ export default function S01Showcase(props:Props){
       } else if(location==='bay'){
         eye.set(8.45,1.77,17.75);yaw=Math.atan2(-8.45,17.75-23.35);pitch=.07;
       } else {
-        eye.set(1.65,1.76,16.1);yaw=Math.atan2(-1.65,15);pitch=.075;
+        const st=live.current.state.stopes.find(s=>s.id===selected)!;
+        const opening=productionProgress(st).headingOpening;
+        eye.set(1.65,1.76,Math.max(16.1,nearestWalkZ(1.65,opening,profile.seed%73)+2));
+        yaw=Math.atan2(-1.65,15);pitch=.075;
       }
       held.current.clear();wake();
     }
@@ -277,7 +284,7 @@ export default function S01Showcase(props:Props){
     canvas.addEventListener('wheel',zoom,{passive:false});
     canvas.addEventListener('keydown',keydown);window.addEventListener('keyup',keyup);
     canvas.addEventListener('blur',blur);window.addEventListener('blur',blur);canvas.addEventListener('webglcontextlost',lost);
-    function moveEye(dt:number){
+    function moveEye(dt:number,opening:number){
       const keys=held.current;
       const forward=Number(keys.has('forward'))-Number(keys.has('back'));
       const right=Number(keys.has('right'))-Number(keys.has('left'));
@@ -286,8 +293,13 @@ export default function S01Showcase(props:Props){
       const speed=fixed?0:dt*4.5/Math.max(1,Math.hypot(forward,right));
       const nextX=eye.x+speed*(forward*Math.sin(yaw)+right*Math.cos(yaw));
       const nextZ=eye.z+speed*(-forward*Math.cos(yaw)+right*Math.sin(yaw));
-      if(groundIsClear(nextX,eye.z))eye.x=nextX;
-      if(groundIsClear(eye.x,nextZ))eye.z=nextZ;
+      if(!fixed){
+        const seed=profile.seed%73;
+        if(groundIsClear(nextX,eye.z,opening,seed))eye.x=nextX;
+        if(groundIsClear(eye.x,nextZ,opening,seed))eye.z=nextZ;
+        if(Math.abs(eye.x)<L.crosscutWidth/2-.45&&eye.z<L.transferZ)
+          eye.z=Math.max(eye.z,nearestWalkZ(eye.x,opening,seed));
+      }
       camera.position.copy(eye);camera.rotation.order='YXZ';camera.rotation.set(pitch,-yaw,0);
     }
     let snapshotAt=0,previousState:State|undefined,previousSpeed=0,previousRunning=false;
@@ -312,6 +324,9 @@ export default function S01Showcase(props:Props){
         shadowDirty=true;
       }
       const st=p.state.stopes.find(s=>s.id===selected)!;
+      const development=developmentPhase(st);
+      const closed=development!==null&&development!=='drilling'||st.stage==='ventilating';
+      if(mode==='inside'&&closed&&(stationRef.current==='drawpoint'||stationRef.current==='bay'))setStation('workface');
       const station=stationRef.current,shot=station==='panels'?'recovery':workShot(st);
       const workView=mode==='inside'&&(station==='workface'||station==='panels');
       const nextExposure:Exposure=mode==='cutaway'?'transverse':workView&&longitudinalShot(shot)?'longitudinal':'interior';
@@ -340,10 +355,11 @@ export default function S01Showcase(props:Props){
       const animateWork=workRunning&&(duration>0||st.stage==='ventilating');
       const drawing=animateWork&&duration>0&&st.job
         ?{...st,job:{...st.job,progress:Math.min(100,st.job.progress+poseTime*100/duration)}}:st;
-      if(workView)focusWork(drawing,shot);
+      if(workView)focusWork(st,shot);
       if(newSnapshot||modeChanged||exposureChanged||animateWork){
-        assembly(nextExposure).contents.update(drawing);
-        process.update(drawing,p.state,p.state.time+(animateWork?poseTime:0),nextExposure==='longitudinal');
+        const materialState=job==='fill'?drawing:st;
+        assembly(nextExposure).contents.update(materialState);
+        process.update(materialState,p.state,p.state.time+(animateWork?poseTime:0),nextExposure==='longitudinal',drawing);
         shadowDirty=true;
       }
       if(newSnapshot||modeChanged||movingFleet||movingBreaker||tracked!==movingFleet){
@@ -353,26 +369,26 @@ export default function S01Showcase(props:Props){
       }
       tracked=movingFleet;
       const dt=continuous?Math.min(.06,Math.max(0,(now-last)/1000)):0;
-      if(mode==='inside')moveEye(dt);
+      if(mode==='inside')moveEye(dt,productionProgress(st).headingOpening);
       const orbitMoved=mode==='cutaway'&&orbit.update();
       updateLights(camera,mode==='inside',economy);
       if(continuous)resolution.sample(now);else resolution.restart();
       const shadowDue=(shadowDirty||movingFleet||movingBreaker)&&(now-lastShadow>=110 || !(movingFleet||movingBreaker||animateWork) || modeChanged);
       if(shadowDue&&!economy){renderer.shadowMap.needsUpdate=true;lastShadow=now;shadowDirty=false;}
       last=now;renderer.render(scene,camera);
-      const openSection=nextExposure==='longitudinal'&&shot!=='rig';
+      const openSection=nextExposure==='longitudinal'&&shot!=='rig'&&shot!=='slotRig';
       if(upperLabel.current){
         if(openSection)placeLabel(upperLabel.current,9.1,L.upperY+.35,L.upperOreZ+.17);
         else upperLabel.current.style.visibility='hidden';
       }
       if(sectionLabel.current){
         if(openSection){
-          const status=productionProgress(drawing);
-          const y=shot==='paste'?Math.max(.2,30.35*status.fill):shot==='slot'?Math.max(1,30.35*status.cut):14.4;
+          const status=productionProgress(job==='fill'?drawing:st);
+          const y=shot==='paste'?Math.max(.2,30.35*status.fill):14.4;
           const section=sectionAt(y);
           const x=shot==='paste'?2.15:shot==='slot'?-section.rx*.79:section.rx*[-.43,.14,.70][status.panel-1];
           const name=shot==='paste'?(status.fill>0?'充填面 '+Math.round(status.fill*100)+'%':'采空区'):
-            shot==='slot'?(status.cut>0?'切割空间':'待形成切割空间'):
+            shot==='slot'?(status.slotOpening?'已形成切割空间':'待形成切割空间'):
             '第 '+status.panel+' 回采分区'+(status.released>=status.panel?' · 采空':' · 原位');
           if(sectionLabel.current.textContent!==name)sectionLabel.current.textContent=name;
           placeLabel(sectionLabel.current,x,y,section.z+.26);
@@ -411,10 +427,10 @@ export default function S01Showcase(props:Props){
     <span className="s01-map-label s01-work-label" ref={sectionLabel}/>
     <span className="s01-map-label s01-upper-label" ref={upperLabel}>上分段凿岩巷 · {profile.upperLevel} m</span>
     {props.cameraMode==='cutaway'&&<><span className="s01-map-label" ref={drawLabel}>出矿点</span><span className="s01-map-label" ref={haulLabel}>溜井受矿口</span></>}
-    <div className="s01-caption"><strong>{selected} <span>{profile.level} m · {profile.veinName}{profile.sector}</span></strong><small>{station==='panels'?'沿走向纵剖':props.cameraMode==='inside'&&station==='workface'?({heading:'采准掌子面',slot:'切割空间 · 纵剖',rig:'上分段凿岩巷',recovery:'回采单元 · 纵剖',air:'通风检查点',draw:'底部出矿点',paste:'采空区充填 · 纵剖'}[shot]):stopeStatus(props.state,stope)} · {props.running?'模拟运行中':'模拟已暂停'}</small></div>
+    <div className="s01-caption"><strong>{selected} <span>{profile.level} m · {profile.veinName}{profile.sector}</span></strong><small>{station==='panels'?'沿走向纵剖':props.cameraMode==='inside'&&station==='workface'?workCaption(stope,shot):stopeStatus(props.state,stope)} · {props.running?'模拟运行中':'模拟已暂停'}</small></div>
     {props.cameraMode==='inside'?<div className="s01-inside-controls">
       <div className="s01-stations" role="group" aria-label="巷内观察位置">{(['workface','panels','drawpoint','bay','loading','pass','breaker'] as const).map(id=>
-        <button type="button" key={id} aria-pressed={station===id} onClick={()=>tools.current?.station(id)}>
+        <button type="button" key={id} aria-pressed={station===id} disabled={closed&&(id==='drawpoint'||id==='bay')} title={closed&&(id==='drawpoint'||id==='bay')?'现场封闭，可通过工序近景远程观察':undefined} onClick={()=>tools.current?.station(id)}>
           {{workface:'工序近景',panels:'回采纵剖',drawpoint:'出矿点',bay:'装车湾',loading:'装载近景',pass:'溜井卸矿',breaker:'格上破碎'}[id]}</button>)}</div>
       <span>{fixedView?'拖动环视 · 滚轮变焦':'拖动环视 · WASD 行走 · ← → 转身'}</span>
       {!fixedView&&<div className="s01-walk">{([['left','左移'],['forward','前进'],['back','后退'],['right','右移']] as const).map(([dir,label])=>

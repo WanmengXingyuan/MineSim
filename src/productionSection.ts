@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {actionLabels,productionProgress,type State,type Stope} from './engine';
+import {actionLabels,developmentPhase,developmentPhaseProgress,productionProgress,type State,type Stope} from './engine';
 import {S01_LAYOUT as L} from './s01Layout';
 import {sectionAt,sequence} from './s01Rock';
 import {panelBounds} from './productionBody';
@@ -76,23 +76,29 @@ export function createReleaseTrace(seed:number,oreColor:number){
   });
   const pose=new T.Object3D();
   let cachedState:State|undefined,age=Infinity;
-  function update(st:Stope,state:State,t:number){
+  function update(st:Stope,state:State,t:number,developmentProgress=developmentPhaseProgress(st)){
+    const development=developmentPhase(st)==='blast';
     if(cachedState!==state){
       cachedState=state;
-      const entry=st.stage==='ventilating'&&st.broken>0?state.logs.find(row=>row.text===st.id+' · '+actionLabels.blast):null;
+      const entry=st.stage==='ventilating'&&st.broken>0?state.logs.find(row=>
+        row.text.startsWith(`${st.id} · 第 ${productionProgress(st).released} 分区回采`)||
+        row.text===st.id+' · '+actionLabels.blast||row.text===st.id+' · 回采本分区'):null;
       age=entry?state.time-entry.time:Infinity;
     }
-    const elapsed=age+t-state.time;ore.visible=elapsed<2.75&&elapsed>=0;
+    const elapsed=development?developmentProgress*2.55:age+t-state.time;ore.visible=elapsed<2.75&&elapsed>=0;
     if(!ore.visible)return;
     const panel=productionProgress(st).released;
-    if(panel<1){ore.visible=false;return;}
-    const low=panelBounds[panel],high=panelBounds[panel+1];ore.count=0;
+    if(!development&&panel<1){ore.visible=false;return;}
+    const index=development?0:panel;
+    const low=panelBounds[index],high=panelBounds[index+1];ore.count=0;
     for(const chip of stone){
       const s=sectionAt(chip.y),startX=s.rx*T.MathUtils.lerp(low+.035,high-.035,chip.across)*.88;
-      const falling=Math.max(0,elapsed-chip.delay),y=chip.y-7.4*falling*falling;
-      if(y<=1.4) continue;
+      const heading=development&&st.job?.kind==='prepare';
+      const falling=Math.max(0,elapsed-chip.delay),y=(heading?1.3+chip.y*.13:chip.y)-7.4*falling*falling;
+      if(y<=(heading?.18:1.4)) continue;
       const bottom=sectionAt(y),taper=bottom.rx/s.rx;
-      pose.position.set(startX*taper,y,bottom.z+(chip.z-.55)*bottom.rz*.58);
+      if(heading)pose.position.set((chip.across-.5)*4.2,y,11+3.5*chip.z);
+      else pose.position.set(startX*taper,y,bottom.z+(chip.z-.55)*bottom.rz*.58);
       pose.rotation.set(chip.angle+.61*falling,chip.angle*2+.67*falling,chip.angle);
       pose.scale.set(chip.r,chip.r*.79,chip.r*.88);pose.updateMatrix();ore.setMatrixAt(ore.count++,pose.matrix);
     }

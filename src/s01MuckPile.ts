@@ -1,5 +1,8 @@
 import * as T from 'three';
 import {rockNoise,sequence} from './s01Rock';
+import type {Exposure} from './productionBody';
+import {panelBounds} from './panelLayout';
+import {S01_LAYOUT as L} from './s01Layout';
 
 const noseZ=1.0;
 const centreZ=-2.05;
@@ -58,13 +61,56 @@ function fragmentGeometry(seed:number){
   return geometry;
 }
 
-export function brokenOrePile(map:T.Texture) {
+// Intersect the actual heap with the active specimen plane. A rock-textured
+// face closes the exposed bed under its irregular surface down to the floor.
+function heapSection(bed:T.BufferGeometry,plane:T.Plane,longitudinal:boolean,map:T.Texture) {
+  const geo=new T.BufferGeometry();
+  const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({map,color:0x956f4c,side:T.DoubleSide,roughness:.98}));
+  mesh.name='碎矿堆剖切面';mesh.receiveShadow=true;
+  const point=new T.Vector3(),a=new T.Vector3(),b=new T.Vector3();
+  function update(world:T.Matrix4){
+    const pos=bed.getAttribute('position'),idx=bed.index!,positions:number[]=[],uv:number[]=[];
+    function vertex(v:T.Vector3,floor=false){
+      const y=floor?0:v.y,z=floor&&longitudinal?.095:v.z;
+      positions.push(v.x,y,z);uv.push((longitudinal?v.x:z)*.77,y*.77);
+    }
+    for(let i=0;i<idx.count;i+=3){
+      const hit:T.Vector3[]=[];
+      for(let side=0;side<3;side++){
+        a.fromBufferAttribute(pos,idx.getX(i+side)).applyMatrix4(world);
+        b.fromBufferAttribute(pos,idx.getX(i+(side+1)%3)).applyMatrix4(world);
+        const da=plane.distanceToPoint(a),db=plane.distanceToPoint(b);
+        if((da>=0)===(db>=0))continue;
+        hit.push(point.copy(a).lerp(b,da/(da-db)).clone());
+      }
+      if(hit.length!==2)continue;
+      const [p,q]=hit;
+      vertex(p);vertex(q);vertex(p,true);vertex(q);vertex(q,true);vertex(p,true);
+    }
+    const next=new T.BufferGeometry();
+    next.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+    next.setAttribute('uv',new T.Float32BufferAttribute(uv,2));next.computeVertexNormals();
+    mesh.geometry.dispose();mesh.geometry=next;
+  }
+  return {mesh,update};
+}
+
+export function brokenOrePile(map:T.Texture,exposure:Exposure) {
   const group=new T.Group(),stock=new T.Group();
-  // The drawpoint toe remains accessible as the pile recedes; its back and crest contract.
-  group.position.z=noseZ;group.add(stock);
+  group.name='底部出矿堆';stock.name='出矿点碎矿';
+  group.add(stock);stock.matrixAutoUpdate=false;
   const bed=new T.Mesh(bedGeometry(),new T.MeshStandardMaterial({map,vertexColors:true,roughness:.99}));
   bed.castShadow=bed.receiveShadow=true;stock.add(bed);
   const stone=new T.MeshStandardMaterial({map,roughness:.90,metalness:.075,flatShading:true});
+  let section:ReturnType<typeof heapSection>|undefined;
+  if(exposure!=='interior'){
+    const longitudinal=exposure==='longitudinal';
+    const plane=longitudinal?new T.Plane(new T.Vector3(0,L.upperOreZ/L.upperY,-1),.095).normalize():
+      new T.Plane(new T.Vector3(-1,0,0),0);
+    stone.clippingPlanes=bed.material.clippingPlanes=[plane];
+    stone.clipShadows=bed.material.clipShadows=true;
+    section=heapSection(bed.geometry,plane,longitudinal,map);group.add(section.mesh);
+  }
   const rand=sequence(7711),pose=new T.Object3D(),v=new T.Vector3(),tint=new T.Color();
   for(let k=0;k<7;k++){
     const geometry=fragmentGeometry(121+k*251);
@@ -89,11 +135,20 @@ export function brokenOrePile(map:T.Texture) {
     }
     blocks.castShadow=blocks.receiveShadow=true;stock.add(blocks);
   }
-  let last=-1;
-  return {group,update(amount:number){
-    if(amount===last)return;
-    last=amount;
+  let last=-1,lastPanel=-1;
+  return {group,update(amount:number,panel:number,legacy:boolean){
+    const source=legacy?0:panel;
+    if(amount===last&&source===lastPanel)return;
+    last=amount;lastPanel=source;
     group.visible=amount>0;
-    stock.scale.setScalar(Math.cbrt(Math.max(0,amount)/600));
+    if(!group.visible)return;
+    const q=Math.cbrt(amount/200),base=Math.min(1,q);
+    const centre=source?(panelBounds[source]+panelBounds[source+1])*.5:0;
+    // The lip of the shared drawpoint stays within the scoop envelope. Higher
+    // fragments lean back toward the panel that actually supplied this load.
+    stock.matrix.set(.355*base,1.08*centre*base,0,0,
+      0,.70*q,0,0, 0,0,.36*base,.65, 0,0,0,1);
+    stock.matrixWorldNeedsUpdate=true;
+    section?.update(stock.matrix);
   }};
 }

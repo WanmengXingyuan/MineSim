@@ -2,13 +2,19 @@ import * as T from 'three';
 import {sectionAt,rockNoise} from './s01Rock';
 import {stopeGeology} from './geology';
 import {S01_LAYOUT as L} from './s01Layout';
+import {drawbellRoof as normalizedRoof} from './panelLayout';
 
 export const faceHeight=30.35;
 // The longitudinal cut has a starter opening at its western end, followed by
 // three teaching panels along strike.
 export type Exposure='interior'|'transverse'|'longitudinal';
-export const panelBounds=[-1,-.72,-.1467,.4267,1] as const;
+export {panelBounds} from './panelLayout';
 export const faceZ=(progress:number,upper=false)=>(upper?4.85:2.52)+(1-progress)*(upper?10.9:13.65);
+// During the last part of breakthrough the bottom opening widens across strike.
+// The remaining panels have a physical soffit above this shared receiving space.
+export function drawbellRoof(strike:number) {
+  return faceHeight*normalizedRoof((strike+1)/2);
+}
 function headingRelief(x:number,y:number,seed:number){
   return .12*(rockNoise(x*1.34+seed,y*.89,7)*.11+.04*Math.sin(3*x+.8*y));
 }
@@ -39,10 +45,17 @@ function skin(x:number,y:number,z:number,profile:Profile,paste:boolean){
 // and hanging wall share their boundary vertices. Keeping the mesh in geological
 // coordinates lets cut and fill use the same outline at every elevation.
 export function productionBody(profile:Profile,exposure:Exposure,far:number,near:number,low=0,high=faceHeight,paste=false){
-  const p:number[]=[],rgb:number[]=[],uv:number[]=[];
+  const p:number[]=[],rgb:number[]=[],uv:number[]=[],opened:number[]=[];
+  const width=Math.min(.987,Math.max(.83,.93*profile.widthFactor));
   function vertex(v:Point){
-    p.push(...v);const c=skin(...v,profile,paste);rgb.push(c.r,c.g,c.b);
-    uv.push((v[2]+v[0]*.47)*.44,(v[1]+v[0]*.16)*.44);
+    const [y,t,w]=v;
+    const xyz=point(y,t,w);
+    p.push(...xyz);const c=skin(...xyz,profile,paste);rgb.push(c.r,c.g,c.b);
+    uv.push((xyz[2]+xyz[0]*.47)*.44,(xyz[1]+xyz[0]*.16)*.44);
+    if(!paste){
+      const raised=y+drawbellRoof(t)*Math.max(0,1-y/6);
+      opened.push(...point(raised,t,w));
+    }
   }
   function quad(a:Point,b:Point,c:Point,d:Point){
     for(const v of [a,b,d,b,c,d])vertex(v);
@@ -50,7 +63,6 @@ export function productionBody(profile:Profile,exposure:Exposure,far:number,near
   // The hull is the same chamber on every panel; variations occur within its walls.
   function point(y:number,t:number,w:number):Point{
     const s=sectionAt(y),r=Math.sqrt(Math.max(0,1-t*t));
-    const width=Math.min(.987,Math.max(.83,.93*profile.widthFactor));
     const lo=-s.rz*r*.957,hi=exposure==='longitudinal'?.095:s.rz*r*.957;
     return [s.rx*t*width,y,s.z+T.MathUtils.lerp(lo,hi,w)];
   }
@@ -62,13 +74,19 @@ export function productionBody(profile:Profile,exposure:Exposure,far:number,near
     const a=T.MathUtils.lerp(low,high,i/rows),b=T.MathUtils.lerp(low,high,(i+1)/rows);
     for(let j=0;j<lanes;j++){
       const l=T.MathUtils.lerp(far,near,j/lanes),r=T.MathUtils.lerp(far,near,(j+1)/lanes);
-      for(const w of [0,1])quad(point(a,l,w),point(b,l,w),point(b,r,w),point(a,r,w));
-      if(i===0)quad(point(a,l,0),point(a,r,0),point(a,r,1),point(a,l,1));
-      if(i===rows-1)quad(point(b,l,0),point(b,l,1),point(b,r,1),point(b,r,0));
+      for(const w of [0,1])quad([a,l,w],[b,l,w],[b,r,w],[a,r,w]);
+      if(i===0)quad([a,l,0],[a,r,0],[a,r,1],[a,l,1]);
+      if(i===rows-1)quad([b,l,0],[b,l,1],[b,r,1],[b,r,0]);
     }
-    for(const t of [far,near])quad(point(a,t,0),point(a,t,1),point(b,t,1),point(b,t,0));
+    for(const t of [far,near])quad([a,t,0],[a,t,1],[b,t,1],[b,t,0]);
   }
   const geo=new T.BufferGeometry();
+  if(!paste){
+    const hollow=new T.BufferGeometry();
+    hollow.setAttribute('position',new T.Float32BufferAttribute(opened,3));hollow.computeVertexNormals();
+    geo.morphAttributes.position=[hollow.attributes.position as T.BufferAttribute];
+    geo.morphAttributes.normal=[hollow.attributes.normal as T.BufferAttribute];
+  }
   geo.setAttribute('position',new T.Float32BufferAttribute(p,3));geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
   geo.setAttribute('color',new T.Float32BufferAttribute(rgb,3));geo.computeVertexNormals();return geo;
 }
@@ -108,7 +126,7 @@ export function upperOpening(material:T.MeshStandardMaterial,progress:{value:num
   material.onBeforeCompile=shader=>{
     shader.uniforms.driveCompletion=progress;
     shader.vertexShader='varying vec3 bodyPoint;\n'+shader.vertexShader;
-    shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nbodyPoint=position;');
+    shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>','bodyPoint=transformed;\n#include <project_vertex>');
     shader.fragmentShader='uniform float driveCompletion; varying vec3 bodyPoint;\n'+shader.fragmentShader;
     shader.fragmentShader=shader.fragmentShader.replace('#include <clipping_planes_fragment>',
       `#include <clipping_planes_fragment>

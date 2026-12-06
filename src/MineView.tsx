@@ -2,7 +2,7 @@ import { stopeStatus } from './stopeStatus';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { jobBlocked, lastTruckReturning, mine, productionProgress, tick, truckDischargeLabel } from './engine';
+import { developmentPhase, jobBlocked, lastTruckReturning, mine, productionProgress, tick, truckDischargeLabel } from './engine';
 import type { State, Stope } from './engine';
 import { TO_GRATE, parcelRelease, sillFraction, truckBedAngle } from './truckDumpMotion';
 import { truckRoutePose } from './s01TruckRoute';
@@ -10,10 +10,12 @@ import { S01_LAYOUT, TIP } from './s01Layout';
 import { LOADER_ROUTE } from './s01Route';
 import {dipOffset, stopeGeology} from './geology';
 import {createVeinEnvelope} from './veinEnvelope';
+import {outlineAt,rubbleGeometry,stopeGeometry} from './mineStopeGeometry';
+import {panelWindow} from './panelLayout';
 
 type Props={state:State;selected:string;onSelect:(id:string)=>void;view:'overview'|'focus';air:boolean;rock:boolean;reset:number;running?:boolean;speed?:number};
 const palette={ore:0xdba65c,excavated:0x234e60,fill:0x68b7ac,selected:0x9cf8d9};
-type StopeLayout = typeof mine.stopes[number];
+
 
 function markedStope(props: Props) {
   const active = props.state.stopes.find(s => s.job || s.stage==='curing' || s.stage==='ventilating');
@@ -24,7 +26,9 @@ function stageCue(st: Stope, state: State, running: boolean) {
   const pct=(n:number)=>`${Math.floor(n)}%`;
   if(st.job){
     const hold=jobBlocked(state,st);
-    const details={prepare:'上下通道向矿体延伸',cut:'切割空间逐步贯通',drill:`第 ${productionProgress(st).panel} 回采单元 · 上部工作面`,muck:`${truckDischargeLabel(st)} · 本车 ${Number(st.truck.cargo.toFixed(1))} t`,fill:'充填料由上部送入采空区'};
+    const phase=developmentPhase(st);
+    const development=phase==='drilling'?'工作面凿岩，岩面保持原位':phase==='withdrawn'?'设备撤离，作业区封闭':phase==='blast'?'爆破落岩，开挖轮廓已更新':'爆后通风与清渣';
+    const details={prepare:development,cut:development,drill:`第 ${productionProgress(st).panel} 回采单元 · 上部工作面`,muck:`${truckDischargeLabel(st)} · 本车 ${Number(st.truck.cargo.toFixed(1))} t`,fill:'充填料由上部送入采空区'};
     return [`${stopeStatus(state,st)} ${pct(st.job.progress)}`,hold || (!running?'模拟暂停':details[st.job.kind])];
   }
   switch(st.stage){
@@ -41,52 +45,6 @@ function stageCue(st: Stope, state: State, running: boolean) {
   }
 }
 
-// x follows strike; z increases into the footwall. The project's world grid is schematic.
-function outlineAt(stope: StopeLayout, fraction: number, start=0, end=1) {
-  const floor = stope.level + 2;
-  const profile=stopeGeology(stope.id);
-  const y = THREE.MathUtils.lerp(floor, profile.upperLevel + 2, fraction);
-  const taper = Math.min(1, fraction / 0.23);
-  const width = 3 + taper * 20;
-  const depth = (3 + taper * 8)*profile.widthFactor;
-  const wallZ = stope.z + (y - stope.level) * dipOffset;
-  const z = THREE.MathUtils.lerp(stope.z, wallZ, taper);
-  return [
-    new THREE.Vector3(stope.x +(2*start-1)*width, y, z + depth),
-    new THREE.Vector3(stope.x +(2*end-1)*width, y, z + depth),
-    new THREE.Vector3(stope.x +(2*end-1)*width, y, z - depth),
-    new THREE.Vector3(stope.x +(2*start-1)*width, y, z - depth),
-  ];
-}
-
-function stopeGeometry(stope: StopeLayout, fraction = 1, rubble = false, start=0,end=1) {
-  const levels = [0, 0.23, 1].filter(h => h < fraction);
-  const rings = [...levels, fraction].map(h => outlineAt(stope, h,start,end));
-  const last = rings[rings.length - 1];
-  const triangles: number[] = [];
-  const face = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => {
-    triangles.push(a.x,a.y,a.z,b.x,b.y,b.z,c.x,c.y,c.z);
-  };
-  const bottom = rings[0];
-  face(bottom[0],bottom[2],bottom[1]);
-  face(bottom[0],bottom[3],bottom[2]);
-  for (let row=1; row<rings.length; row++) {
-    const lo = rings[row-1], hi = rings[row];
-    for (let i=0; i<4; i++) {
-      const j = (i+1)%4;
-      face(lo[i],lo[j],hi[j]);
-      face(lo[i],hi[j],hi[i]);
-    }
-  }
-  // A faceted pile slopes away from its crest. Fill has a level upper surface.
-  const crest = last.reduce((v,p) => v.add(p), new THREE.Vector3()).multiplyScalar(0.25);
-  if (rubble) { crest.y += Math.min(3, fraction * 15); crest.x -= fraction * 5; }
-  for (let i=0; i<4; i++) face(last[i],last[(i+1)%4],crest);
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position',new THREE.Float32BufferAttribute(triangles,3));
-  geo.computeVertexNormals();
-  return geo;
-}
 export default function MineView(props:Props){
   const host=useRef<HTMLDivElement>(null),live=useRef(props);live.current=props;
   const badge=useRef<HTMLDivElement>(null);
@@ -219,12 +177,13 @@ export default function MineView(props:Props){
       const contents = new THREE.Mesh(stopeGeometry(s),material); group.add(contents);
       const oreMaterial = new THREE.MeshStandardMaterial({color:profile.oreColor,roughness:.91,flatShading:true});
       const panels=Array.from({length:3},(_,i)=>{
-        const panel=new THREE.Mesh(stopeGeometry(s,1,false,.14+.86*i/3,.14+.86*(i+1)/3),oreMaterial);
+        const {start,end}=panelWindow(i+1);
+        const panel=new THREE.Mesh(stopeGeometry(s,1,start,end),oreMaterial);
         group.add(panel); return panel;
       });
       const drillY = profile.upperLevel;
       const drillCentreZ = s.z+(drillY-s.level)*dipOffset;
-      const slit=new THREE.Mesh(stopeGeometry(s,1,false,0,.14),oreMaterial);group.add(slit);
+      const slit=new THREE.Mesh(stopeGeometry(s,1,0,panelWindow(1).start),oreMaterial);group.add(slit);
       const point = (x:number,y:number,z:number)=>new THREE.Vector3(s.x+x,y,z);
       const highlight = (color:number)=>new THREE.MeshBasicMaterial({color,depthTest:false,transparent:true,opacity:.96});
       function heading(y:number,entry:number,face:number,color:number) {
@@ -278,7 +237,7 @@ export default function MineView(props:Props){
       tag('出矿点',mouth.position,new THREE.Vector3(22,12,10),tags);
       tag('运输巷',point(-25,s.level,34),new THREE.Vector3(-8,9,24),tags);
       return {group,edge,contents,panels,slit,id,tags,mouth,upperHeading,lowerHeading,localRoads,contacts,
-        drillY,drillCentreZ,faceCursor,rig,dust,dustMat,delivery,lastFraction:1,lastRubble:false};
+        drillY,drillCentreZ,faceCursor,rig,dust,dustMat,delivery,drawbellOpen:false,lastFraction:1,lastRubble:false,lastReleased:-1,lastLegacy:false};
     });
     const airGroup=new THREE.Group();scene.add(airGroup);
     const airPaths=new Map(mine.levels.map(level=>[level,new THREE.CatmullRomCurve3([
@@ -389,45 +348,56 @@ export default function MineView(props:Props){
         const kind=st.job?.kind;
         const progress=(st.job?.progress??0)/100;
         const sequence=productionProgress(st);
-        const headingFraction=sequence.prep;
+        const phase=developmentPhase(st);
+        const headingFraction=sequence.headingOpening;
         const prepared=headingFraction>=1;
         part.upperHeading(headingFraction);
         part.lowerHeading(headingFraction);
         part.mouth.visible=prepared||headingFraction>.92;
-        part.faceCursor.visible=kind==='prepare'||kind==='cut'||kind==='drill';
-        const faceZ=THREE.MathUtils.lerp(accessZ,part.drillCentreZ-12,headingFraction);
-        part.faceCursor.position.set(meta.x,part.drillY,faceZ);
+        const drilling=phase==='drilling'||kind==='drill';
+        part.faceCursor.visible=drilling;
+        const span=panelWindow(sequence.panel);
+        const workingX=kind==='cut'?meta.x-21:kind==='drill'?meta.x+(span.start+span.end-1)*23:meta.x;
+        const faceZ=kind==='prepare'?accessZ:part.drillCentreZ;
+        part.faceCursor.position.set(workingX,part.drillY,faceZ);
         part.faceCursor.quaternion.copy(camera.quaternion);
         part.faceCursor.material.color.setHex(kind==='drill'?0xffd55c:0x8ceacc);
-        part.rig.visible=kind==='drill'||kind==='cut';
-        part.rig.position.set(meta.x,part.drillY+3.2,faceZ+12-progress*5);
+        part.rig.visible=drilling;
+        part.rig.position.set(workingX,part.drillY+3.2,faceZ+4);
         part.faceCursor.scale.setScalar(kind==='drill'?1+.26*Math.sin(progress*12*Math.PI):1);
 
-        const haze=st.contaminant/100;
-        part.dust.visible=st.stage==='ventilating'&&st.contaminant>0.5;
+        const haze=phase==='blast'?.9:phase==='clearance'?.28:st.contaminant/100;
+        part.dust.visible=(st.stage==='ventilating'||phase==='blast'||phase==='clearance')&&haze>.005;
         part.dustMat.opacity=.5*Math.sqrt(haze);
         part.dust.position.y=2*Math.sin(airPose*.55);
         part.dustMat.color.setHex(p.state.systems.fan?0xe9af79:0xc89388);
         const filling=st.job?.kind==='fill';
         const filled=filling || st.stage==='curing'||st.stage==='review'||st.stage==='complete';
         const rubble=!filled && st.broken>0;
+        if(part.drawbellOpen!==prepared){
+          part.drawbellOpen=prepared;
+          part.panels.forEach((panel,index)=>{
+            const {start,end}=panelWindow(index+1);
+            panel.geometry.dispose();panel.geometry=stopeGeometry(meta,1,start,end,prepared);
+          });
+          part.slit.geometry.dispose();part.slit.geometry=stopeGeometry(meta,1,0,panelWindow(1).start,prepared);
+        }
         part.panels.forEach((panel,index)=>{
           panel.visible=!filled && index>=sequence.released && st.solid>0;
         });
-        part.slit.visible=sequence.cut<1 && !filled;
-        part.slit.scale.y=1-sequence.cut;
-        part.slit.position.y=(part.drillY+2)*sequence.cut;
+        part.slit.visible=sequence.slotOpening===0 && !filled;
         const fraction=filled ? (filling ? (st.job?.progress??0)/100 : 1)
           : rubble ? .58*st.broken/meta.reserve : 0;
         const mesh=part.contents;
         mesh.visible=fraction>0;
-        if(mesh.visible && (fraction!==part.lastFraction||rubble!==part.lastRubble)){
+        if(mesh.visible && (fraction!==part.lastFraction||rubble!==part.lastRubble||sequence.released!==part.lastReleased||sequence.legacyRelease!==part.lastLegacy)){
           mesh.geometry.dispose();
-          mesh.geometry=stopeGeometry(meta,fraction,rubble);
+          mesh.geometry=rubble?rubbleGeometry(meta,sequence.released,st.broken,sequence.legacyRelease):stopeGeometry(meta,fraction);
           part.lastFraction=fraction; part.lastRubble=rubble;
+          part.lastReleased=sequence.released;part.lastLegacy=sequence.legacyRelease;
         }
         const topY=THREE.MathUtils.lerp(meta.level+2,part.drillY+2,fraction);
-        part.delivery.visible=filling&&fraction<1;
+        part.delivery.visible=filling&&fraction<1&&!jobBlocked(p.state,st);
         const drop=Math.max(0,part.drillY+4-topY);
         part.delivery.position.set(meta.x,topY+drop/2,part.drillCentreZ);
         part.delivery.scale.y=drop;
@@ -442,8 +412,8 @@ export default function MineView(props:Props){
         part.edge.material.opacity=markedHere?1:chosen?.95:.42;
         if(markedHere){
           anchor.set(meta.x,meta.level+15,meta.z+14);
-          if(kind==='prepare'||kind==='drill'||st.stage==='prepared'||st.stage==='drilled')anchor.copy(part.faceCursor.position);
-          if(kind==='cut'||st.stage==='cut')anchor.copy(outlineAt(meta,.5)[0]);
+          if(kind==='prepare'||kind==='drill'||st.stage==='drilled')anchor.copy(part.faceCursor.position);
+          if(kind==='cut'||st.stage==='prepared')anchor.copy(outlineAt(meta,.5)[0]);
           if(kind==='muck'||st.stage==='ready'||st.stage==='empty')anchor.copy(part.mouth.position);
           if(filled)anchor.set(meta.x,topY,meta.z+(topY-meta.level)*dipOffset);
         }

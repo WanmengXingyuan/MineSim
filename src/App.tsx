@@ -292,20 +292,20 @@ export default function App(){
         <section className="action-panel" id="mine-actions" tabIndex={-1}><div className="section-heading"><h3>{st.stage==='complete'?'循环已完成':'当前作业'}</h3><Icon name="info" size={16}/></div><p>{phaseGuide[st.stage]}</p>
           {st.stage==='drilled'&&<label className="clearance"><input type="checkbox" checked={st.cleared} onChange={e=>setState(s=>clearance(s,selected,e.target.checked))}/>已完成模拟撤人、警戒与封闭</label>}
           {st.stage==='ventilating'&&<div className="contaminant"><div><span>污染指数（无量纲）</span><b>{st.contaminant.toFixed(1)}</b></div><div className="thin-progress"><i style={{width:`${st.contaminant}%`,background:st.contaminant>10?'var(--amber)':'var(--accent)'}}/></div><small>演示检查条件 ≤ 10，随后手动放行</small></div>}
-          {(st.job||st.stage==='curing')&&<div className="job-progress"><div><span>{st.job?pausedJob??'工序进度':'养护演示'}</span><b>{Math.floor(st.job?.progress??st.cure)}%</b></div><div className="thin-progress"><i style={{width:`${st.job?.progress??st.cure}%`}}/></div></div>}
+          {(st.job||st.stage==='curing')&&<div className="job-progress"><div><span>{st.job?pausedJob??(st.job.kind==='muck'&&!st.legacyRelease?'本分区出矿进度':'工序进度'):'养护演示'}</span><b>{Math.floor(st.job?.progress??st.cure)}%</b></div><div className="thin-progress"><i style={{width:`${st.job?.progress??st.cure}%`}}/></div></div>}
           {action&&!st.job&&<><button className="primary-action" onClick={execute} disabled={!!reason}>{actionLabels[action]}</button>{reason&&<p className="block-reason">{reason}</p>}</>}
           {st.stage==='complete'&&<div className="success-card"><Icon name="check"/><span>{complete===6?'全部采场已验收。请等待剩余矿仓提升完成。':'本采场已验收，可选择下一采场。'}</span></div>}
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.0 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.1 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>采场作业指南</h2>
       <h3>从正式矿山开始</h3><p>资源树按中段列出六个采场。选择采场后，在「采场作业现场」的模型下方执行当前工序。「工序近景」观察工作面和充填面，「装载近景」与「溜井卸矿」跟踪车辆交接。暂停计时后仍可切换视角。</p>
       <h3>单独演练某个采场</h3><p>选中任一采场和起始工序，点击「进入工序演练」。可以练习当前正式矿山尚未解锁的采场。点击「载入所选工序」重建演练起点，点击「结束演练并返回」恢复正式会话。</p>
       <h3>跟踪一个完整回采循环</h3><ol>
-        <li>采准掘进完成后切割，观察巷道与切割空间在剖面上的关系。</li>
-        <li>完成本分区的回采准备，确认模拟撤人、警戒后执行回采。</li>
+        <li>从采准掘进走到切割，观察凿岩台车撤离，以及掘进爆破和切割爆破如何分别改变掌子面和起始空间。</li>
+        <li>在上分段完成本分区生产凿岩，确认模拟撤人和封闭后执行回采爆破，核对原位矿石和崩落矿石。</li>
         <li>通风后检查并放行，操作出矿运输。首辆车六斗装满，沿卸矿支巷转运至格筛。</li>
         <li>本分区矿石运净后继续后续分区，核对原位、崩落及累计转运矿量。</li>
         <li>三个分区完成后开始胶结充填，观察充填面上升。养护完成后验收并解锁后续采场。</li></ol>

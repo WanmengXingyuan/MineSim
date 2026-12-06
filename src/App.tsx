@@ -14,6 +14,8 @@ import { hasPanelChoice, LessonChooser, ProductionReadings, phaseGuide, workflow
 import { act, availableAction, blockReason, clearance, deliveredToPass, initialState, jobBlocked, mine, parseSave, passInventory, productionProgress, tick, toggleSystem, truckDischargeLabel, actionLabels } from './engine';
 import type { State } from './engine';
 import { breakerStatus } from './breakerLabels';
+import BlastObservationDialog from './BlastObservationDialog';
+import { committedBlast, currentObservation, type BlastObservation } from './blastObservation';
 
 type MineViewMode = 'overview' | 'focus' | 'section' | 'showcase';
 function workingStope(state: State) {
@@ -34,6 +36,11 @@ export default function App(){
   const [lessonState, setLessonState] = useState<State | null>(null);
   const inLesson = lessonState !== null;
   const state = lessonState ?? mineState;
+  const activeState = useRef(state);
+  activeState.current = state;
+  const [observation,setObservation]=useState<{initial:BlastObservation;event:boolean}|null>(null);
+  const observing=useRef(false);
+  const clockControls=useRef<{hold:()=>void;resume:()=>void}|null>(null);
   const [selected,setSelected]=useState(() => selectOnRestore(loaded.state)),[running,setRunning]=useState(false),[speed,setSpeed]=useState(1);
   const [view,setView]=useState<MineViewMode>('showcase');
   const [camera,setCamera]=useState<'cutaway'|'inside'|'atlas'>('cutaway');
@@ -64,14 +71,30 @@ export default function App(){
   },[expanded]);
   const previousView = useRef({selected,speed,running,view,camera});
   function setState(update: State | ((previous: State) => State)) {
-    if (inLesson) {
-      setLessonState(previous => {
-        if (!previous) return null;
-        return typeof update === 'function' ? update(previous) : update;
-      });
-    } else {
-      setMineState(update);
-    }
+    const next = typeof update === 'function' ? update(activeState.current) : update;
+    activeState.current = next;
+    if (inLesson) setLessonState(next);
+    else setMineState(next);
+  }
+  function openObservation(initial:BlastObservation, event:boolean) {
+    observing.current = true;
+    clockControls.current?.hold();
+    setObservation({initial,event});
+  }
+  function closeObservation() {
+    observing.current = false;
+    setObservation(null);
+    clockControls.current?.resume();
+  }
+  function commitOperation(after:State) {
+    const observed = committedBlast(activeState.current,after);
+    setState(after);
+    if (observed) openObservation(observed,true);
+  }
+  function advanceTime(seconds:number) {
+    if (observing.current) return;
+    const current = activeState.current;
+    commitOperation(inLesson && capture ? advanceLessonClock(current,seconds,selected) : tick(current,seconds));
   }
   function startLesson(id:string, point:LessonPoint, requestedPanel=1) {
     if (!inLesson) previousView.current = {selected,speed,running,view,camera};
@@ -113,14 +136,18 @@ export default function App(){
     const clock = createPlaybackClock(speed, performance.now());
     let timer = 0;
     function schedule() {
-      if (!document.hidden) timer = window.setTimeout(advance,clock.nextDelayMs());
+      if (!document.hidden && !observing.current) timer = window.setTimeout(advance,clock.nextDelayMs());
     }
     function advance() {
-      if (document.hidden) return;
+      if (document.hidden || observing.current) return;
       const seconds = clock.poll(performance.now());
-      if (seconds > 0) setState(s=>inLesson && capture ? advanceLessonClock(s,seconds,selected) : tick(s,seconds));
+      if (seconds > 0) advanceTime(seconds);
       schedule();
     }
+    clockControls.current = {hold:()=>{
+      window.clearTimeout(timer);
+      if (!document.hidden) clock.hold(performance.now());
+    }, resume:visibilityChanged};
     function visibilityChanged() {
       window.clearTimeout(timer);
       clock.rebase(performance.now());
@@ -128,7 +155,7 @@ export default function App(){
     }
     schedule();
     document.addEventListener('visibilitychange',visibilityChanged);
-    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',visibilityChanged);};
+    return ()=>{clockControls.current=null;window.clearTimeout(timer);document.removeEventListener('visibilitychange',visibilityChanged);};
   },[running,speed,inLesson,capture,selected]);
   useEffect(()=>{
     if (capture && lessonState && firstTruckLoaded(lessonState,selected)) {
@@ -181,13 +208,13 @@ export default function App(){
   const totalSolid=state.stopes.reduce((n,s)=>n+s.solid,0),totalBroken=state.stopes.reduce((n,s)=>n+s.broken,0);
   function execute() {
     if (!action || reason) return;
-    setState(s=>act(s,selected,action));
+    commitOperation(act(activeState.current,selected,action));
     if (view==='showcase' && camera!=='atlas') {
       setCamera('inside');
       const sequence=++stationSequence.current;
       setStationRequest(action==='muck'?{pass:-sequence,breaker:0,work:0}:{pass:0,breaker:0,work:sequence});
     }
-    if (!['inspect','accept'].includes(action)) setRunning(true);
+    if (!['inspect','accept','blast'].includes(action)) setRunning(true);
   }
   async function importSave(file:File|undefined){if(!file)return;try{if(file.size>2_000_000)throw Error('文件过大');const restored=parseSave(JSON.parse(await file.text()));setRunning(false);setState(restored);chooseStope(selectOnRestore(restored));setNotice('存档已导入，模拟已暂停。');}catch{setNotice('导入失败：文件格式、版本或矿量校验不通过。当前模拟未改变。');}if(upload.current)upload.current.value='';}
   return <div className="app-shell">
@@ -198,11 +225,12 @@ export default function App(){
         {mine.levels.filter(level=>mine.stopes.some(m=>m.level===level)).map(level=><section className="level-group" key={level}><h2><Icon name="layers" size={16}/>{level} m 中段 <span>{mine.stopes.filter(m=>m.level===level).length} 采场</span></h2>{mine.stopes.filter(x=>x.level===level).map(m=>{const s=state.stopes.find(x=>x.id===m.id)!;return <button key={m.id} className={`stope-item ${selected===m.id?'selected':''}`} onClick={()=>chooseStope(m.id)} aria-pressed={selected===m.id}><span className={`stope-symbol ${s.stage==='complete'?'done':''}`}><Icon name={s.stage==='complete'?'check':'cube'} size={18}/></span><span><b>{m.id}<small>{stopeGeology(m.id).sector}</small></b><em>{stopeStatus(state,s)}</em></span>{selected===m.id&&<span className="selected-bar"/>}</button>;})}</section>)}
         <div className="sidebar-bottom"><span className="eyebrow">PRODUCTION OBJECTIVE</span><p>完成六个采场的回采与充填</p><div className="thin-progress"><i style={{width:`${complete/6*100}%`}}/></div><div className="objective-count"><strong>{complete}<small> / 6</small></strong><span>采场已验收</span></div><button className="text-button" disabled={inLesson} onClick={()=>upload.current?.click()}>导入演示存档</button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e=>void importSave(e.target.files?.[0])}/></div>
       </aside>
-      <main className="main"><div className="page-title"><div><span className="eyebrow">OPERATIONS CONTROL</span><h2>矿山运行总览</h2></div><div className="simulation-tag"><Icon name="clock" size={16}/><span>模拟时钟 <b>{stamp(state.time)}</b></span><span className={`run-tag ${running?'live':''}`}>{running?'运行中':'已暂停'}</span></div></div>
+      <main className="main"><div className="page-title"><div><span className="eyebrow">OPERATIONS CONTROL</span><h2>矿山运行总览</h2></div><div className="simulation-tag"><Icon name="clock" size={16}/><span>模拟时钟 <b>{stamp(state.time)}</b></span><span className={`run-tag ${running && !observation?'live':''}`}>{observation?'回放中 · 已暂停':running?'运行中':'已暂停'}</span></div></div>
         <section className="metrics" aria-label="矿山指标"><div className="metric"><span>累计提升至地表 <Icon name="lift" size={17}/></span><strong>{fmt(state.surface)}<small>t</small></strong><em>计划总矿量 3,600 t</em></div><div className="metric"><span>井底矿仓 <Icon name="cube" size={17}/></span><strong>{fmt(state.bin)}<small>/ 180 t</small></strong><div className="mini-bar"><i style={{width:`${state.bin/180*100}%`}}/></div></div><div className="metric"><span>通风状态 <Icon name="fan" size={17}/></span><strong className={state.systems.fan?'green':'amber'}>{state.systems.fan?'运行正常':'已停机'}</strong><em>示意通风路径 · 非网络解算</em></div><div className="metric"><span>集水仓水位 <Icon name="water" size={17}/></span><strong className={state.water>=65?'amber':''}>{Math.round(state.water)}<small>%</small></strong><em>{state.water>=65?'高水位联锁已触发':'演示联锁阈值 65%'}</em></div></section>
         <section className={`viewport-panel ${expanded ? 'expanded-viewport' : ''}`} id="mine-viewport" tabIndex={-1}>
           <div className="viewport-top view-select">
             <b>{geology.veinName} · {geology.sector} · {selected} · {meta.level} m</b>
+            <button type="button" className="blast-entry" onClick={()=>openObservation(currentObservation(st),false)}><Icon name="play" size={15}/>爆破三维观察</button>
             <div className="segmented" role="group" aria-label="观察视图">
               {(['showcase','focus','overview','section'] as const).map(mode =>
                 <button key={mode} aria-pressed={view===mode} className={view===mode?'on':''} onClick={()=>{setView(mode);setExpanded(false);}}>
@@ -227,7 +255,7 @@ export default function App(){
               </div>
             </div>
             {camera==='atlas'?<S01Atlas key={selected} state={state} selected={selected}/>:<div className="exhibit-frame">
-              <S01Showcase key={selected+(inLesson?'-rehearsal':'-mine')} selected={selected} workRequest={stationRequest.work} rehearsal={inLesson} economy={economy} passRequest={stationRequest.pass} breakerRequest={stationRequest.breaker} state={state} cameraMode={camera} reset={cameraReset} running={running} speed={speed}/>
+              <S01Showcase key={selected+(inLesson?'-rehearsal':'-mine')} selected={selected} workRequest={stationRequest.work} rehearsal={inLesson} economy={economy} passRequest={stationRequest.pass} breakerRequest={stationRequest.breaker} state={state} cameraMode={camera} reset={cameraReset} running={running && !observation} speed={speed}/>
             </div>}
             {st.stage!=='ready' && !st.unload && st.truck.position===0 && state.grizzly.phase==='idle' ? <ProductionReadings st={st}/> : <div className={`handoff-strip ${atPass?'station-handoff':''}`} aria-label={selected+' 装运状态'}>
               {atPass ? <>
@@ -242,7 +270,7 @@ export default function App(){
               </>}
             </div>}
           </> : view==='section' ? <StopeSection key={selected} selected={selected} state={state}/> : (
-          <div className="scene"><MineView state={state} selected={selected} onSelect={chooseStope} view={view} air={air} rock={rock} reset={cameraReset} running={running} speed={speed}/><div className="scene-caption"><span>{view==='focus'?'采场作业':'矿山全景'}</span><p>{selected} · {meta.level} m</p></div><div className="scene-controls"><button aria-pressed={rock} className={rock?'on':''} onClick={()=>setRock(!rock)} title="显示或隐藏围岩"><Icon name="layers" size={17}/>围岩</button><button aria-pressed={air} className={air?'on':''} onClick={()=>setAir(!air)}><Icon name="fan" size={17}/>风流</button><button onClick={()=>setCameraReset(x=>x+1)} title="复位视角" aria-label="复位视角"><Icon name="reset" size={17}/></button></div><div className="scene-legend"><span><i className="ore"/>矿体 / 原矿</span><span><i className="void"/>采空区</span><span><i className="fill"/>充填体</span><span><i className="air"/>风流示意</span></div><div className="scene-hint">拖动旋转 · 滚轮缩放 · 点击采场</div></div>
+          <div className="scene"><MineView state={state} selected={selected} onSelect={chooseStope} view={view} air={air} rock={rock} reset={cameraReset} running={running && !observation} speed={speed}/><div className="scene-caption"><span>{view==='focus'?'采场作业':'矿山全景'}</span><p>{selected} · {meta.level} m</p></div><div className="scene-controls"><button aria-pressed={rock} className={rock?'on':''} onClick={()=>setRock(!rock)} title="显示或隐藏围岩"><Icon name="layers" size={17}/>围岩</button><button aria-pressed={air} className={air?'on':''} onClick={()=>setAir(!air)}><Icon name="fan" size={17}/>风流</button><button onClick={()=>setCameraReset(x=>x+1)} title="复位视角" aria-label="复位视角"><Icon name="reset" size={17}/></button></div><div className="scene-legend"><span><i className="ore"/>矿体 / 原矿</span><span><i className="void"/>采空区</span><span><i className="fill"/>充填体</span><span><i className="air"/>风流示意</span></div><div className="scene-hint">拖动旋转 · 滚轮缩放 · 点击采场</div></div>
           )}
           {view==='overview' && <MineDrawings state={state} selected={selected} onSelect={chooseStope}/>}
           <section className="model-console" aria-label="模型作业控制">
@@ -258,8 +286,7 @@ export default function App(){
                 <button type="button" disabled={!mayStudyLoad} onClick={()=>studyTransfer('pass')}>定位矿车卸矿</button>
                 <button type="button" disabled={!mayStudyBreaking} onClick={()=>studyTransfer('breaker')}>定位格上破碎</button>
               </>}
-              {inLesson && <button type="button" disabled={running} onClick={()=>
-                setLessonState(s=>s && (capture ? advanceLessonClock(s,.25,selected) : tick(s,.25)))}>步进 0.25 秒</button>}
+              {inLesson && <button type="button" disabled={running} onClick={()=>advanceTime(.25)}>步进 0.25 秒</button>}
               {activeStope && activeStope.id !== selected &&
                 <button onClick={()=>{chooseStope(activeStope.id);setView('showcase');}}>定位作业采场 {activeStope.id}</button>}
               {st.stage==='drilled' && <label><input type="checkbox" checked={st.cleared}
@@ -294,11 +321,12 @@ export default function App(){
           {st.stage==='ventilating'&&<div className="contaminant"><div><span>污染指数（无量纲）</span><b>{st.contaminant.toFixed(1)}</b></div><div className="thin-progress"><i style={{width:`${st.contaminant}%`,background:st.contaminant>10?'var(--amber)':'var(--accent)'}}/></div><small>演示检查条件 ≤ 10，随后手动放行</small></div>}
           {(st.job||st.stage==='curing')&&<div className="job-progress"><div><span>{st.job?pausedJob??(st.job.kind==='muck'&&!st.legacyRelease?'本分区出矿进度':'工序进度'):'养护演示'}</span><b>{Math.floor(st.job?.progress??st.cure)}%</b></div><div className="thin-progress"><i style={{width:`${st.job?.progress??st.cure}%`}}/></div></div>}
           {action&&!st.job&&<><button className="primary-action" onClick={execute} disabled={!!reason}>{actionLabels[action]}</button>{reason&&<p className="block-reason">{reason}</p>}</>}
+          <button type="button" className="blast-entry" onClick={()=>openObservation(currentObservation(st),false)}>查看爆破前后对照</button>
           {st.stage==='complete'&&<div className="success-card"><Icon name="check"/><span>{complete===6?'全部采场已验收。请等待剩余矿仓提升完成。':'本采场已验收，可选择下一采场。'}</span></div>}
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.1 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.2 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>采场作业指南</h2>
       <h3>从正式矿山开始</h3><p>资源树按中段列出六个采场。选择采场后，在「采场作业现场」的模型下方执行当前工序。「工序近景」观察工作面和充填面，「装载近景」与「溜井卸矿」跟踪车辆交接。暂停计时后仍可切换视角。</p>
@@ -312,5 +340,7 @@ export default function App(){
       <h3>模型与工程依据</h3><p>Ⅰ号矿体按两个生产中段及西、中、东三个区段划分六个采场，−120 m 中段用于矿山总体布置。采场几何、三分区回采及工序时长采用教学设定。正式作业沿既定顺序验收各采场，实际回采顺序、岩体稳定性和充填强度仍需工程核验。</p>
       <p><a href="https://www.sec.gov/Archives/edgar/data/1517006/000095010324015266/dp219515_ex9601.htm" target="_blank" rel="noreferrer">Cerro Los Gatos 技术报告 · §13.6.9，图 13.13</a></p>
       <p>离线包的 docs/SECTION_BASIS.md 列出三个矿山案例、所用图号和页码，并记录本项目合并的转运环节与待核验的布置。</p><h3>怎样辨认卸矿溜井</h3><p>采场卸矿采用主运输巷旁的独立卸矿支巷。车尾朝井口倒入，车轮停在实体地坪上。在「卸矿站剖面」可以分辨筛上大块、溜井存矿与井底矿仓。格筛拦住过大的矿块，碎石机从筛侧伸臂破碎，破小的矿石才进入井筒。筛面坡度及硐室尺寸采用教学假设。</p><p><a href="https://dmp.wa.gov.au/Documents/Safety/MSH_G_VerticalOpeningSafetyPracticeUGMines.pdf" target="_blank" rel="noreferrer">西澳地下矿山竖向开口指南 · §6.1，图 1</a></p><h3>工程依据与待核验项</h3><p>爆后气体监测与再进入条件参考 NIOSH 研究；模型保留「通风后检查」的概念，未引用其中数值作为现场标准。</p><p><a href="https://stacks.cdc.gov/view/cdc/227865" target="_blank" rel="noreferrer">NIOSH · Evaluation of Post-blast Re-entry Times Based on Gas Monitoring of Return Air</a></p><p>请指导老师核验：采矿方法适用条件、采场结构与采准关系、回采顺序、充填体强度及养护判据、通风与排水设计。更多记录见项目 docs 文件夹。</p><h3>离线与存档</h3><p>发行版 MineSim.html 可以直接双击打开，不依赖网络或 Node.js。浏览器自动存档可能受文件路径与隐私设置影响，比赛前请导出 JSON 备份。导入会校验工序和矿量一致性。</p></>}</section></div>}
+    {observation && <BlastObservationDialog initial={observation.initial} event={observation.event}
+      stope={state.stopes.find(item=>item.id===observation.initial.stopeId)!} onExit={closeObservation}/>}
   </div>;
 }

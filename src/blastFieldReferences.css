@@ -1,0 +1,12 @@
+.blast-field-references {
+  color: #c9d4d3;
+  border-top: 1px solid #445759;
+  font-size: .84rem;
+  line-height: 1.5;
+}
+.blast-field-references > summary { cursor: pointer; padding: .55rem 0; font-weight: 650; color: #e1ebe7; }
+.blast-field-references > summary:focus-visible, .blast-field-references a:focus-visible { outline: 2px solid #efbc76; outline-offset: 2px; }
+.blast-field-references p { margin: .25rem 0 .6rem; }
+.blast-field-references ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: 1.2rem; list-style: none; padding: 0; margin: .7rem 0; }
+.blast-field-references a { color: #f3c68d; font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
+.blast-field-references small { display: block; color: #aabdbc; margin: .25rem 0; }

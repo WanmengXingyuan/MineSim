@@ -28,7 +28,7 @@ function tonnes(value: number) {
 }
 
 function describeMaterial(st: Stope) {
-  if (st.job?.kind === 'fill') return `充填作业已完成 ${Math.floor(st.job.progress)}%`;
+  if (st.job?.kind === 'fill') return `充填体达到示意高度的 ${Math.round(productionProgress(st).fill*100)}%`;
   if (st.stage === 'curing') return `充填体已就位，养护进度 ${Math.floor(st.cure)}%`;
   if (st.stage === 'review') return '养护演示完成，充填体等待验收';
   if (st.stage === 'complete') return '充填体已验收';
@@ -47,7 +47,11 @@ function featureDescription(feature: Feature, st: Stope, level: number) {
       return '上部穿脉巷道连至矿体内的凿岩作业位置。上部和下部通道分别承担作业与出矿功能。';
     case 'cut': {
       const p=productionProgress(st);
-      if(!p.slotOpening) return st.stage==='planned'?'切割端位于本切面之外。项目在采准交接时将窄起始空区作为切割的前置条件。':'沿走向的起始端已有一处窄空区。切割事件将它扩成槽，暴露相邻回采分区的岩面。可在「回采纵剖」核对。';
+      if(!p.slotOpening) {
+        if(!p.pilot)return '切割端位于本切面之外。上下分段完成采准后，反井钻机在上分段就位。可在「起始井纵剖」查看。';
+        if(p.starter<1)return p.pilot<1?'导孔自上分段向下延伸。切割端的原岩仍保留，可在「回采纵剖」查看。':'导孔已到达下分段，扩孔头由下往上拉回。扩孔头下方才形成较宽的井身。';
+        return '窄起始井已贯通上下分段。切割区仍保有原岩，后续切割将井旁岩体打开，露出回采分区的岩面。';
+      }
       return `切割空间已贯通。沿走向已回采 ${p.released} / ${p.panels} 个单元。本切面穿过第二区。`;
     }
     case 'drawpoint':
@@ -67,8 +71,7 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
   const p=productionProgress(st);
   const profile=stopeGeology(st.id);
   const oreTone='#'+profile.oreColor.toString(16).padStart(6,'0');
-  const fillRatio = st.job?.kind === 'fill' ? st.job.progress / 100 :
-    ['curing', 'review', 'complete'].includes(st.stage) ? 1 : 0;
+  const fillRatio = p.fill;
   const pileRatio = Math.min(1, st.broken / reserve);
   // The silhouette indicates inventory change; this view does not calculate fragmented-rock volume.
   const pileHeight = (floor-crown)*stockpileProfile(p.released,st.broken,reserve,p.legacyRelease).height(.5);

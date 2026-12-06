@@ -54,6 +54,8 @@ it('forms the working openings before cutting, and pauses their construction dur
   expect(productionProgress(s.stopes[0])).toMatchObject({cut:0,fill:0,released:0});
   s=tick(s,cfg.prepareDuration*.5);
   expect(blockReason(s,id,'drill')).toBeTruthy();
+  s=tick(act(s,id,'startRaise'),cfg.raiseDuration);
+  s=act(s,id,'confirmRaise');
   s=tick(act(s,id,'cut'),cfg.cutDuration*.5);
   const cut=productionProgress(s.stopes[0]).cut;
   expect(cut).toBeCloseTo(.5);
@@ -150,7 +152,7 @@ it('reaches all six teaching stopes by normal commands with correct source, load
 
 it('reaches each rehearsal handover without changing a prior lesson or its cached boundary',()=>{
   const checkpoints:Partial<Record<ProductionCheckpoint,string>>={
-    prepare:'planned',cut:'prepared',drill:'cut',recover:'drilled',ventilate:'ventilating',
+    prepare:'planned',raise:'raisePending',raiseReview:'raiseReview',cut:'prepared',drill:'cut',recover:'drilled',ventilate:'ventilating',
     inspect:'ventilating',muck:'ready',fill:'empty',cure:'curing',review:'review',
   };
   for(const [key,stage] of Object.entries(checkpoints)){

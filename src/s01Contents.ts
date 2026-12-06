@@ -5,7 +5,7 @@ import {productionProgress,type Stope} from './engine';
 import {stopeGeology} from './geology';
 import {faceHeight,faceZ,headingPlug,panelBounds,productionBody,upperOpening,type Exposure} from './productionBody';
 import {sectionAt} from './s01Rock';
-import {starterOpeningEnd} from './panelLayout';
+import {createLocalRaise} from './raiseInStope';
 
 type Profile=ReturnType<typeof stopeGeology>;
 
@@ -40,11 +40,9 @@ export function createContents(map:T.Texture,exposure:Exposure,profile:Profile) 
   const driveCompletion={value:0};
   upperOpening(oreMat,driveCompletion);
   const fillClip=new T.Plane(new T.Vector3(0,-1,0),0);
-  const starterEdge = starterOpeningEnd*2-1;
-  const starterRock=new T.Mesh(productionBody(profile,exposure,-1,starterEdge),oreMat);
-  starterRock.name='起始空区内原岩';starterRock.castShadow=starterRock.receiveShadow=true;group.add(starterRock);
+  const starter=createLocalRaise(map,profile.widthFactor,exposure);starter.bind(oreMat);group.add(starter.group);
   const panels=panelBounds.slice(0,-1).map((from,i)=>{
-    const geo=productionBody(profile,exposure,i===0?starterEdge:from,panelBounds[i+1]);
+    const geo=productionBody(profile,exposure,from,panelBounds[i+1]);
     const ore=new T.Mesh(geo,oreMat);ore.name=i===0?'切割空间内原岩':`第${i}回采单元`;
     ore.castShadow=ore.receiveShadow=true;group.add(ore);return ore;
   });
@@ -66,8 +64,7 @@ export function createContents(map:T.Texture,exposure:Exposure,profile:Profile) 
   let lastFill=-1;
   function update(st:Stope){
     const p=productionProgress(st);driveCompletion.value=p.headingOpening;
-    starterRock.visible=st.stage==='planned';
-    if(starterRock.morphTargetInfluences)starterRock.morphTargetInfluences[0]=p.headingOpening;
+    starter.update(st);
     for(const {mesh,upper} of plugs){
       mesh.visible=p.headingOpening<1;mesh.scale.z=Math.max(.002,faceZ(p.headingOpening,upper)-faceZ(1,upper));
     }
@@ -84,5 +81,5 @@ export function createContents(map:T.Texture,exposure:Exposure,profile:Profile) 
     paste.color.setRGB(.67+.31*p.cure,.79+.19*p.cure,.83+.12*p.cure);
     topMat.color.setRGB(.38+.25*p.cure,.49+.20*p.cure,.47+.20*p.cure);
   }
-  return {group,update};
+  return {group,update,bindRaise:starter.bind};
 }

@@ -1,14 +1,17 @@
 import { z } from 'zod';
 import mine from './data/mine.json';
+import { backfillHandoff, migrateLinearFillProgress } from './backfillHandoff';
 import { parcelRelease, throughGrateFraction, TO_GRATE } from './truckDumpMotion';
 export { mine };
-export const stages = ['planned','prepared','cut','drilled','ventilating','ready','empty','curing','review','complete'] as const;
+const afterRaise = ['prepared','cut','drilled','ventilating','ready','empty','curing','review','complete'] as const;
+const legacyStages = ['planned',...afterRaise] as const;
+export const stages = ['planned','raisePending','raiseReview',...afterRaise] as const;
 export type Stage = typeof stages[number];
-export const stageLabels: Record<Stage,string> = { planned:'待采准',prepared:'待切割',cut:'待生产凿岩',drilled:'待回采爆破',ventilating:'通风待检',ready:'出矿作业',empty:'待充填',curing:'充填养护',review:'待验收',complete:'已完成' };
-export type Job = 'prepare'|'cut'|'drill'|'muck'|'fill';
-export type Action = Job|'blast'|'inspect'|'accept';
-export const actionLabels: Record<Action,string> = {prepare:'开始采准',cut:'开始切割',drill:'开始生产凿岩',blast:'执行回采爆破',inspect:'检查并放行',muck:'启动出矿运输',fill:'开始胶结充填',accept:'验收充填体'};
-const jobSchema=z.object({kind:z.enum(['prepare','cut','drill','muck','fill']),progress:z.number().min(0).max(100)}).strict();
+export const stageLabels: Record<Stage,string> = { planned:'待采准',raisePending:'待起始井施工',raiseReview:'待起始井交接',prepared:'待切割',cut:'待生产凿岩',drilled:'待回采爆破',ventilating:'通风待检',ready:'出矿作业',empty:'待充填',curing:'充填养护',review:'待验收',complete:'已完成' };
+export type Job = 'prepare'|'startRaise'|'cut'|'drill'|'muck'|'fill';
+export type Action = Job|'confirmRaise'|'blast'|'inspect'|'accept';
+export const actionLabels: Record<Action,string> = {prepare:'开始采准',startRaise:'开始起始井施工',confirmRaise:'确认起始井交接',cut:'开始切割',drill:'开始生产凿岩',blast:'执行回采爆破',inspect:'检查并放行',muck:'启动出矿运输',fill:'开始胶结充填',accept:'验收充填体'};
+const jobSchema=z.object({kind:z.enum(['prepare','startRaise','cut','drill','muck','fill']),progress:z.number().min(0).max(100)}).strict();
 const parked = () => ({ position: 0, cargo: 0 });
 function carrierSchema(capacity: number) {
   return z.object({
@@ -42,10 +45,17 @@ const grizzlySchema=z.object({
   progress:z.number().min(0).max(1),
 }).strict();
 const idleGrizzly=():z.infer<typeof grizzlySchema>=>({oversize:0,phase:'idle',progress:0});
-const stateSchema=z.object({version:z.literal(7),grizzly:grizzlySchema,pass:passSchema,skip:carrierSchema(mine.simulation.skipCapacity),time:z.number().min(0).max(1e9),stopes:z.array(stopeSchema).length(mine.stopes.length),systems:z.object({fan:z.boolean(),pump:z.boolean(),hoist:z.boolean()}).strict(),water:z.number().min(0).max(100),bin:z.number().min(0).max(mine.simulation.binCapacity),surface:z.number().min(0).max(3600),logs:z.array(z.object({time:z.number().min(0),text:z.string().max(300)}).strict()).max(80)}).strict();
+const stateSchema=z.object({version:z.literal(8),grizzly:grizzlySchema,pass:passSchema,skip:carrierSchema(mine.simulation.skipCapacity),time:z.number().min(0).max(1e9),stopes:z.array(stopeSchema).length(mine.stopes.length),systems:z.object({fan:z.boolean(),pump:z.boolean(),hoist:z.boolean()}).strict(),water:z.number().min(0).max(100),bin:z.number().min(0).max(mine.simulation.binCapacity),surface:z.number().min(0).max(3600),logs:z.array(z.object({time:z.number().min(0),text:z.string().max(300)}).strict()).max(80)}).strict();
 export type State=z.infer<typeof stateSchema>;
 export type Stope=State['stopes'][number];
 const cfg=mine.simulation;
+// Compressed teaching time shared by the job clock, section and equipment view.
+const pilotFraction=.45;
+export function raisePhase(st:Stope):'pending'|'pilot'|'ream'|'handover'|'complete' {
+  if(st.job?.kind==='startRaise') return st.job.progress/100+1e-10<pilotFraction?'pilot':'ream';
+  if(st.stage==='planned'||st.stage==='raisePending') return 'pending';
+  return st.stage==='raiseReview'?'handover':'complete';
+}
 const panelSize=(st:Stope)=>(st.solid+st.broken+st.removed)/cfg.panelsPerStope;
 // Cue positions on the teaching playback bar, shared by simulation and rendering.
 const developmentCues={withdrawal:40,blast:60,clearance:74,check:84,resume:90};
@@ -87,18 +97,22 @@ export function faceAccessClosed(s:State,st:Stope):boolean {
 export function productionProgress(st:Stope) {
   const panels=cfg.panelsPerStope;
   const released=Math.round(panels-st.solid/panelSize(st));
-  const beforeRelease=['planned','prepared','cut','drilled'].includes(st.stage);
+  const beforeSlot=['planned','raisePending','raiseReview'].includes(st.stage);
+  const beforeRelease=beforeSlot||['prepared','cut','drilled'].includes(st.stage);
   const panel=Math.min(panels,Math.max(1,released+(beforeRelease?1:0)));
   const progress=(st.job?.progress??0)/100;
   const prep=st.stage==='planned'?progress:1;
-  const cut=st.stage==='prepared'?progress:st.stage==='planned'?0:1;
+  const raise=st.stage==='planned'?0:st.stage==='raisePending'?(st.job?.kind==='startRaise'?progress:0):1;
+  const pilot=Math.min(1,raise/pilotFraction);
+  const starter=Math.max(0,Math.min(1,(raise-pilotFraction)/(1-pilotFraction)));
+  const cut=st.stage==='prepared'?progress:beforeSlot?0:1;
   const drill=st.stage==='cut'?progress:beforeRelease&&st.stage!=='drilled'?0:1;
-  const fill=st.stage==='empty'?progress:['curing','review','complete'].includes(st.stage)?1:0;
+  const fill=backfillHandoff(st).filled;
   const phase=developmentPhase(st);
   const open=phase==='blast'||phase==='clearance';
   const headingOpening=st.stage!=='planned'||open?1:0;
-  const slotOpening=st.stage==='planned'?0:st.stage!=='prepared'||open?1:0;
-  return {prep,cut,headingOpening,slotOpening,drill,fill,cure:st.cure/100,panel,panels,released,legacyRelease:st.legacyRelease===true};
+  const slotOpening=beforeSlot?0:st.stage!=='prepared'||open?1:0;
+  return {prep,raise,pilot,starter,cut,headingOpening,slotOpening,drill,fill,cure:st.cure/100,panel,panels,released,legacyRelease:st.legacyRelease===true};
 }
 export function passInventory(s:State):number {
   return s.pass.transit.reduce((total,batch)=>total+batch.tonnes,s.pass.settled);
@@ -115,9 +129,9 @@ function haulProgress(st: Stope): number {
   const remaining=st.broken+st.loader.cargo+st.truck.cargo;
   return Math.max(0,Math.min(100,100*(target-remaining)/target));
 }
-export function initialState():State { return {version:7,grizzly:idleGrizzly(),pass:emptyPass(),skip:parked(),time:0,stopes:mine.stopes.map(s=>({id:s.id,unload:null,loader:parkedLoader(),truck:parked(),stage:'planned',solid:s.reserve,broken:0,removed:0,contaminant:0,inspected:false,cleared:false,cure:0,job:null})),systems:{fan:true,pump:true,hoist:true},water:12,bin:0,surface:0,logs:[{time:0,text:'矿山系统就绪。选择 S-01，开始第一个生产循环。'}]}; }
+export function initialState():State { return {version:8,grizzly:idleGrizzly(),pass:emptyPass(),skip:parked(),time:0,stopes:mine.stopes.map(s=>({id:s.id,unload:null,loader:parkedLoader(),truck:parked(),stage:'planned',solid:s.reserve,broken:0,removed:0,contaminant:0,inspected:false,cleared:false,cure:0,job:null})),systems:{fan:true,pump:true,hoist:true},water:12,bin:0,surface:0,logs:[{time:0,text:'矿山系统就绪。选择 S-01，开始第一个生产循环。'}]}; }
 function log(s:State,text:string){s.logs=[{time:s.time,text},...s.logs].slice(0,80);}
-export function availableAction(s:Stope):Action|null {return ({planned:'prepare',prepared:'cut',cut:'drill',drilled:'blast',ventilating:'inspect',ready:'muck',empty:'fill',review:'accept'} as Partial<Record<Stage,Action>>)[s.stage]??null;}
+export function availableAction(s:Stope):Action|null {return ({planned:'prepare',raisePending:'startRaise',raiseReview:'confirmRaise',prepared:'cut',cut:'drill',drilled:'blast',ventilating:'inspect',ready:'muck',empty:'fill',review:'accept'} as Partial<Record<Stage,Action>>)[s.stage]??null;}
 export function blockReason(s:State,id:string,action:Action):string|null {
   const st=s.stopes.find(x=>x.id===id); if(!st)return '采场不存在';
   if(st.job)return '当前工序正在进行';
@@ -135,13 +149,14 @@ export function blockReason(s:State,id:string,action:Action):string|null {
 export function act(state:State,id:string,action:Action):State {
   const s=structuredClone(state),reason=blockReason(s,id,action); if(reason){log(s,`操作未执行：${reason}`);return s;}
   const st=s.stopes.find(x=>x.id===id)!;
-  if(['prepare','cut','drill','muck','fill'].includes(action))st.job={kind:action as Job,progress:action==='muck'?haulProgress(st):0};
+  if(['prepare','startRaise','cut','drill','muck','fill'].includes(action))st.job={kind:action as Job,progress:action==='muck'?haulProgress(st):0};
   if(action==='blast'){
     const tonnes=Math.min(st.solid,panelSize(st));
     st.broken+=tonnes;st.solid-=tonnes;
     st.stage='ventilating';st.contaminant=100;st.inspected=false;st.cleared=false;
     log(s,`${id} · 第 ${productionProgress(st).released} 分区回采爆破，${tonnes} t 原位矿石转为崩落矿石。`);
   }
+  if(action==='confirmRaise')st.stage='prepared';
   if(action==='inspect'){st.inspected=true;st.stage='ready';}
   if(action==='accept'){st.stage='complete';}
   if(action!=='blast') log(s,`${id} · ${actionLabels[action]}${action==='inspect'?'：模拟气体与作业区检查通过':''}`);
@@ -400,9 +415,11 @@ export function tick(state:State,dt:number):State {
         advanceHaulage(s, st, d);
         continue;
       }
-      const duration={prepare:cfg.prepareDuration,cut:cfg.cutDuration,drill:cfg.drillDuration,fill:cfg.fillDuration}[st.job.kind];
+      const duration={prepare:cfg.prepareDuration,startRaise:cfg.raiseDuration,cut:cfg.cutDuration,drill:cfg.drillDuration,fill:cfg.fillDuration}[st.job.kind];
       const before=st.job.progress+1e-8;
       st.job.progress=Math.min(100,st.job.progress+100/duration*d);
+      if(st.job.kind==='startRaise' && before<100*pilotFraction && st.job.progress+1e-8>=100*pilotFraction)
+        log(s,st.id+' · 导孔到达下分段，扩孔头从下分段开始向上回扩。');
       if(st.job.kind==='prepare'||st.job.kind==='cut') {
         const now=st.job.progress+1e-8;
         if(before<developmentCues.withdrawal && now>=developmentCues.withdrawal)
@@ -420,40 +437,46 @@ export function tick(state:State,dt:number):State {
           log(s,st.id+' · 模拟通风、水位工况复核通过，转入清渣交接。');
         }
       }
-      if(st.job.progress>=100-1e-8){const kind=st.job.kind;st.job=null;if(kind==='prepare'||kind==='cut')st.inspected=false;st.stage=({prepare:'prepared',cut:'cut',drill:'drilled',fill:'curing'} as const)[kind];log(s,`${st.id} · ${{prepare:'采准完成，作业巷道贯通',cut:'切割空间形成，第一分区具备回采条件',drill:'本分区凿岩完成',fill:'充填完成，进入养护演示'}[kind]}`);}
+      if(st.job.progress>=100-1e-8){const kind=st.job.kind;st.job=null;if(kind==='prepare'||kind==='cut')st.inspected=false;st.stage=({prepare:'raisePending',startRaise:'raiseReview',cut:'cut',drill:'drilled',fill:'curing'} as const)[kind];log(s,`${st.id} · ${{prepare:'采准完成，上下分段作业巷道就绪',startRaise:'回扩完成，窄起始井贯通上下分段，等待交接',cut:'切割空间形成，第一分区具备回采条件',drill:'本分区凿岩完成',fill:'充填完成，进入养护演示'}[kind]}`);}
     }
     advanceBreaker(s,d);
   }return s;
 }
 export function parseSave(input:unknown):State {
-  const v3Stope = stopeSchema.omit({unload:true});
+  const legacyStope=stopeSchema.extend({
+    stage:z.enum(legacyStages),
+    job:jobSchema.extend({kind:z.enum(['prepare','cut','drill','muck','fill'])}).nullable(),
+  });
+  const legacyStopes=z.array(legacyStope).length(mine.stopes.length);
+  const v3Stope = legacyStope.omit({unload:true});
   const previousStope = v3Stope.omit({loader:true});
   const legacyBase = stateSchema.omit({version:true,stopes:true,pass:true,grizzly:true});
   const v1 = legacyBase.omit({skip:true}).extend({version:z.literal(1),
     stopes:z.array(previousStope.omit({truck:true})).length(mine.stopes.length)});
   const v2 = legacyBase.extend({version:z.literal(2),stopes:z.array(previousStope).length(mine.stopes.length)});
   const v3 = legacyBase.extend({version:z.literal(3),stopes:z.array(v3Stope).length(mine.stopes.length)});
-  const v4 = legacyBase.extend({version:z.literal(4),stopes:stateSchema.shape.stopes});
+  const v4 = legacyBase.extend({version:z.literal(4),stopes:legacyStopes});
   const v5 = v4.extend({version:z.literal(5),pass:passSchema});
-  const v6 = stateSchema.extend({version:z.literal(6)});
+  const prior = stateSchema.extend({version:z.union([z.literal(6),z.literal(7)]),stopes:legacyStopes});
   let candidate = input;
   const version = z.object({version:z.number()}).parse(input).version;
   if (version === 1) {
     const old = v1.parse(input);
-    candidate = {...old,version:7,grizzly:idleGrizzly(),pass:emptyPass(),skip:parked(),stopes:old.stopes.map(st=>({...st,truck:parked(),loader:parkedLoader(),unload:null}))};
+    candidate = {...old,version:8,grizzly:idleGrizzly(),pass:emptyPass(),skip:parked(),stopes:old.stopes.map(st=>({...st,truck:parked(),loader:parkedLoader(),unload:null}))};
   } else if (version === 2) {
     const old = v2.parse(input);
-    candidate = {...old,version:7,grizzly:idleGrizzly(),pass:emptyPass(),stopes:old.stopes.map(st=>({...st,loader:parkedLoader(),unload:null}))};
+    candidate = {...old,version:8,grizzly:idleGrizzly(),pass:emptyPass(),stopes:old.stopes.map(st=>({...st,loader:parkedLoader(),unload:null}))};
   } else if (version === 3) {
     const old = v3.parse(input);
-    candidate = {...old,version:7,grizzly:idleGrizzly(),pass:emptyPass(),stopes:old.stopes.map(st=>({...st,unload:null}))};
+    candidate = {...old,version:8,grizzly:idleGrizzly(),pass:emptyPass(),stopes:old.stopes.map(st=>({...st,unload:null}))};
   } else if(version===4 || version===5) {
     const old=version===4?v4.parse(input):v5.parse(input);
     if(old.version===4 && old.stopes.some(st=>st.unload && old.bin+st.truck.cargo>cfg.binCapacity+.001)) throw Error('旧存档接收容量不一致');
     for(const st of old.stopes) if(st.unload) st.unload.legacyFines=true;
-    candidate={...old,version:7,grizzly:idleGrizzly(),pass:old.version===5?old.pass:emptyPass()};
-  } else if(version===6) {
-    candidate={...v6.parse(input),version:7};
+    candidate={...old,version:8,grizzly:idleGrizzly(),pass:old.version===5?old.pass:emptyPass()};
+  } else if(version===6 || version===7) {
+    // These saves already supplied a starter opening at the prepared stage.
+    candidate={...prior.parse(input),version:8};
   }
   const s = stateSchema.parse(candidate);
   const close=(a:number,b:number)=>Math.abs(a-b)<0.001;
@@ -470,6 +493,7 @@ export function parseSave(input:unknown):State {
     throw Error('格筛存矿、破碎臂状态或矿车位置不一致');
   for(let i=0;i<s.stopes.length;i++){
     const st=s.stopes[i],meta=mine.stopes[i];
+    if(version<8 && st.job?.kind==='fill') st.job.progress=migrateLinearFillProgress(st.job.progress);
     if(version<7) {
       // A saved drilling job already has its working opening. Unstarted cutting
       // is shown explicitly for a newly prepared, idle stope.
@@ -498,12 +522,12 @@ export function parseSave(input:unknown):State {
     if (st.truck.cargo + loader.cargo > st.removed || (st.truck.cargo > 0 && !['ready','ventilating'].includes(st.stage))) throw Error('车载矿量与采场不一致');
     const size=meta.reserve/cfg.panelsPerStope;
     if((st.legacyRelease && st.solid!==0) || !close(st.solid/size,Math.round(st.solid/size)) ||
-      (['planned','prepared'].includes(st.stage) && !close(st.solid,meta.reserve)) ||
+      (['planned','raisePending','raiseReview','prepared'].includes(st.stage) && !close(st.solid,meta.reserve)) ||
       (['cut','drilled'].includes(st.stage) && (st.solid<=0 || st.broken>0)) ||
       (['ready','ventilating'].includes(st.stage) && st.solid>=meta.reserve))
       throw Error('分区矿量与工序不一致');
     if(['empty','curing','review','complete'].includes(st.stage)&&!close(st.removed,meta.reserve))throw Error('未完成出矿');
-    if(st.job&&({prepare:'planned',cut:'prepared',drill:'cut',muck:'ready',fill:'empty'}[st.job.kind]!==st.stage))throw Error('任务与阶段不匹配');
+    if(st.job&&({prepare:'planned',startRaise:'raisePending',cut:'prepared',drill:'cut',muck:'ready',fill:'empty'}[st.job.kind]!==st.stage))throw Error('任务与阶段不匹配');
     // Earlier v7 saves recorded cumulative stope progress in the current hauling job.
     if(st.job?.kind==='muck') st.job.progress=haulProgress(st);
     if(st.stage==='ready'&&(!st.inspected||!s.systems.fan))throw Error('缺少有效检查');

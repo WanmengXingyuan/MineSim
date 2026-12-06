@@ -1,13 +1,15 @@
 import { productionProgress, type Stage, type Stope } from './engine';
 
-export const workflowSteps = ['采准', '切割', '生产凿岩', '回采爆破', '通风检查', '出矿运输', '胶结充填', '养护', '验收'];
+export const workflowSteps = ['采准', '起始井', '切割', '生产凿岩', '回采爆破', '通风检查', '出矿运输', '胶结充填', '养护', '验收'];
 export const workflowIndex: Record<Stage, number> = {
-  planned: 0, prepared: 1, cut: 2, drilled: 3, ventilating: 4, ready: 5,
-  empty: 6, curing: 7, review: 8, complete: 9,
+  planned: 0, raisePending: 1, raiseReview: 1, prepared: 2, cut: 3, drilled: 4, ventilating: 5, ready: 6,
+  empty: 7, curing: 8, review: 9, complete: 10,
 };
 export const phaseGuide: Record<Stage, string> = {
   planned: '启动采准循环。台车先在掌子面凿岩，撤离封闭后发生掘进爆破，工作面随之推进，再进入通风清渣。',
-  prepared: '采准交接时，切割端已有窄起始空区。启动切割循环后可观察它扩展成槽，旁侧裸露岩面为首个回采区提供自由面。采场储量仍在原位。',
+  raisePending: '上、下分段巷道已就绪。启动反井钻机，观察导孔从上分段抵达下分段，随后扩孔头从下往上回扩。纵剖中的宽井段随回扩推进。',
+  raiseReview: '回扩已到达上分段。核对纵剖中的窄井是否接通上下巷道，确认交接后即可开始切割扩槽。',
+  prepared: '起始井已交接。启动切割作业，观察矿体端部的窄井扩展成槽，裸露的槽壁为首个回采分区提供自由面。',
   cut: '在上分段进行本轮生产凿岩，观察本轮原位矿石与前一轮采空区的相对位置。',
   drilled: '确认模拟撤人和封闭后，执行本分区回采爆破。起爆时本区原位矿量转为崩落矿量。',
   ventilating: '保持通风，观察污染指数下降。达到教学检查条件后，手动检查并放行。',
@@ -18,7 +20,7 @@ export const phaseGuide: Record<Stage, string> = {
   complete: '采场已验收。仍在溜井、井底矿仓和箕斗中的矿石会继续运往地表。',
 };
 const entries = [
-  ['prepare', '采准掘进'], ['cut', '切割空间'], ['drill', '生产凿岩'],
+  ['prepare', '采准掘进'], ['raise', '起始井施工'], ['raiseReview', '起始井交接'], ['cut', '切割空间'], ['drill', '生产凿岩'],
   ['recover', '回采爆破'], ['ventilate', '通风检查'], ['muck', '出矿运输'],
   ['fill', '胶结充填'], ['cure', '养护'], ['review', '采场验收'],
 ] as const;
@@ -58,9 +60,10 @@ export function ProductionReadings({st}:{st:Stope}) {
   const p=productionProgress(st);
   const pct=(n:number)=>Math.round(100*n)+'%';
   const occupied=['empty','curing','review','complete'].includes(st.stage);
+  const raising=st.stage==='raisePending'||st.stage==='raiseReview';
   return <div className="production-readings" aria-label={st.id+' 工序状态'}>
-    <div><span>{occupied?'充填进度':'采准循环进度'}</span><strong>{pct(occupied?p.fill:p.prep)}</strong></div>
-    <div><span>{occupied?'养护进度':'切割循环进度'}</span><strong>{pct(occupied?p.cure:p.cut)}</strong></div>
+    <div><span>{occupied?'充填进度':raising?'向下导孔':'采准循环进度'}</span><strong>{pct(occupied?p.fill:raising?p.pilot:p.prep)}</strong></div>
+    <div><span>{occupied?'养护进度':raising?'向上回扩':'切割循环进度'}</span><strong>{pct(occupied?p.cure:raising?p.starter:p.cut)}</strong></div>
     <div><span>{p.legacyRelease?'历史回采':'已回采分区'}</span><strong>{p.legacyRelease?'整场':<>{p.released} <small>/ {p.panels}</small></>}</strong></div>
     <div><span>原位余矿</span><strong>{st.solid.toLocaleString('zh-CN')} <small>t</small></strong></div>
   </div>;

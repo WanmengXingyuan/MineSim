@@ -93,3 +93,16 @@
   .production-readings>div{padding:7px}
   .production-readings span{font-size:11px}
 }
+
+.page-title .operation-jump {
+  display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:auto;
+  padding:7px 10px; border:1px solid #37584f; border-radius:6px;
+  color:var(--accent); text-decoration:none; font-size:13px; line-height:1.3;
+}
+.page-title .operation-jump:hover { background:#19372f; }
+#mine-commands { scroll-margin-block-start:12px; }
+#mine-commands:target { outline:2px solid var(--accent); outline-offset:-2px; }
+@media(max-width:520px) {
+  .page-title { flex-wrap:wrap; }
+  .page-title .operation-jump { padding:6px 8px; font-size:12px; }
+}

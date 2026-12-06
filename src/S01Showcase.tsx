@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {State,Stope} from './engine';
-import {breakerSeconds,faceAccessClosed,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge} from './engine';
+import {breakerSeconds,faceAccessClosed,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge,raisePhase} from './engine';
 import {S01_LAYOUT as L,TIP} from './s01Layout';
 import {createS01Vehicles} from './s01Vehicles';
 import {createContents} from './s01Contents';
@@ -12,9 +12,12 @@ import {addServices} from './s01Services';
 import {createProcessEquipment,workCaption,workFocus,workShot,longitudinalShot,type WorkShot} from './s01Process';
 import {headingSurfaceZ,type Exposure} from './productionBody';
 import {stopeGeology} from './geology';
+import {collarX} from './raiseInStope';
 import {createRockBreaker} from './s01Breaker';
 import S01Atlas from './S01Atlas';
 import {batchGalleryFixtures,frameBudget,manageGalleryLights} from './s01RenderBudget';
+import {bulkheadFront} from './backfillBulkhead';
+import {backfillHandoff} from './backfillHandoff';
 import './s01Showcase.css';
 
 type CameraMode='cutaway'|'inside';
@@ -50,11 +53,12 @@ function displayPose(st:Stope,state:State,dt:number):Stope{
   return previewTruckDischarge({...st,loader,truck},dt);
 }
 
-export function nearestWalkZ(x:number,opening:number,seed:number){
-  return opening>=1?2.65:headingSurfaceZ(opening,x,1.76,seed)+.48;
+export function nearestWalkZ(x:number,opening:number,seed:number,backfilling=false){
+  const face=opening>=1?2.65:headingSurfaceZ(opening,x,1.76,seed)+.48;
+  return backfilling?Math.max(face,bulkheadFront+.48):face;
 }
-export function groundIsClear(x:number,z:number,opening:number,seed:number){
-  const cross=Math.abs(x)<L.crosscutWidth/2-.45&&z>=nearestWalkZ(x,opening,seed)&&z<L.transferZ+.5;
+export function groundIsClear(x:number,z:number,opening:number,seed:number,backfilling=false){
+  const cross=Math.abs(x)<L.crosscutWidth/2-.45&&z>=nearestWalkZ(x,opening,seed,backfilling)&&z<L.transferZ+.5;
   const haul=Math.abs(z-L.transferZ)<L.haulWidth/2-.45&&x>TIP.haulWest+.65&&x<13.8;
   const bay=x>-1.3&&x<9.9&&z>17.1&&z<26.1;
   const passApproach=Math.abs(x-TIP.x)<2.8 && z>=L.transferZ && z<TIP.edgeZ-1.5;
@@ -143,8 +147,9 @@ export default function S01Showcase(props:Props){
       let part=assemblies.get(exposure);
       if(!part){
         const group=new T.Group(),cut=exposure==='longitudinal'?'longitudinal':exposure==='transverse';
-        group.add(rockShell(cut,map,profile.wallColor));
-        const contents=createContents(map,exposure,profile);group.add(contents.group);scene.add(group);
+        const shell=rockShell(cut,map,profile.wallColor),contents=createContents(map,exposure,profile);
+        shell.traverse(m=>{if(m instanceof T.Mesh&&!Array.isArray(m.material))contents.bindRaise(m.material);});
+        group.add(shell,contents.group);scene.add(group);
         part={group,contents};assemblies.set(exposure,part);
       }
       return part;
@@ -284,7 +289,7 @@ export default function S01Showcase(props:Props){
     canvas.addEventListener('wheel',zoom,{passive:false});
     canvas.addEventListener('keydown',keydown);window.addEventListener('keyup',keyup);
     canvas.addEventListener('blur',blur);window.addEventListener('blur',blur);canvas.addEventListener('webglcontextlost',lost);
-    function moveEye(dt:number,opening:number){
+    function moveEye(dt:number,opening:number,backfilling:boolean){
       const keys=held.current;
       const forward=Number(keys.has('forward'))-Number(keys.has('back'));
       const right=Number(keys.has('right'))-Number(keys.has('left'));
@@ -295,10 +300,10 @@ export default function S01Showcase(props:Props){
       const nextZ=eye.z+speed*(-forward*Math.cos(yaw)+right*Math.sin(yaw));
       if(!fixed){
         const seed=profile.seed%73;
-        if(groundIsClear(nextX,eye.z,opening,seed))eye.x=nextX;
-        if(groundIsClear(eye.x,nextZ,opening,seed))eye.z=nextZ;
+        if(groundIsClear(nextX,eye.z,opening,seed,backfilling))eye.x=nextX;
+        if(groundIsClear(eye.x,nextZ,opening,seed,backfilling))eye.z=nextZ;
         if(Math.abs(eye.x)<L.crosscutWidth/2-.45&&eye.z<L.transferZ)
-          eye.z=Math.max(eye.z,nearestWalkZ(eye.x,opening,seed));
+          eye.z=Math.max(eye.z,nearestWalkZ(eye.x,opening,seed,backfilling));
       }
       camera.position.copy(eye);camera.rotation.order='YXZ';camera.rotation.set(pitch,-yaw,0);
     }
@@ -349,14 +354,16 @@ export default function S01Showcase(props:Props){
       const movingBreaker=Boolean(cycleSeconds&&p.running&&p.state.systems.fan&&p.state.water<mine.simulation.waterLimit);
       const poseTime=clamp((now-snapshotAt)*p.speed/1000,0,.25);
       const job=st.job?.kind,workRunning=p.running&&!jobBlocked(p.state,st);
-      const duration=job==='prepare'?mine.simulation.prepareDuration:job==='cut'?mine.simulation.cutDuration:
+      const duration=job==='prepare'?mine.simulation.prepareDuration:job==='startRaise'?mine.simulation.raiseDuration:job==='cut'?mine.simulation.cutDuration:
         job==='drill'?mine.simulation.drillDuration:job==='fill'?mine.simulation.fillDuration:0;
       const animateWork=workRunning&&(duration>0||st.stage==='ventilating');
       const drawing=animateWork&&duration>0&&st.job
         ?{...st,job:{...st.job,progress:Math.min(100,st.job.progress+poseTime*100/duration)}}:st;
+      const smoothFill=job==='fill'&&backfillHandoff(drawing).phase===backfillHandoff(st).phase;
+      const smoothRaise=job==='startRaise'&&raisePhase(drawing)===raisePhase(st);
+      const materialState=smoothFill||smoothRaise?drawing:st;
       if(workView)focusWork(st,shot);
       if(newSnapshot||modeChanged||exposureChanged||animateWork){
-        const materialState=job==='fill'?drawing:st;
         assembly(nextExposure).contents.update(materialState);
         process.update(materialState,p.state,p.state.time+(animateWork?poseTime:0),nextExposure==='longitudinal',drawing);
         shadowDirty=true;
@@ -368,7 +375,7 @@ export default function S01Showcase(props:Props){
       }
       tracked=movingFleet;
       const dt=continuous?Math.min(.06,Math.max(0,(now-last)/1000)):0;
-      if(mode==='inside')moveEye(dt,productionProgress(st).headingOpening);
+      if(mode==='inside')moveEye(dt,productionProgress(st).headingOpening,backfillHandoff(st).phase!=='empty');
       const orbitMoved=mode==='cutaway'&&orbit.update();
       updateLights(camera,mode==='inside',economy);
       if(continuous)resolution.sample(now);else resolution.restart();
@@ -382,11 +389,13 @@ export default function S01Showcase(props:Props){
       }
       if(sectionLabel.current){
         if(openSection){
-          const status=productionProgress(job==='fill'?drawing:st);
-          const y=shot==='paste'?Math.max(.2,30.35*status.fill):14.4;
+          const status=productionProgress(materialState);
+          const y=shot==='paste'?Math.max(.2,30.35*status.fill):shot==='raise'?
+            T.MathUtils.lerp(2.67,L.upperY,status.pilot<1?1-status.pilot:status.starter):14.4;
           const section=sectionAt(y);
-          const x=shot==='paste'?2.15:shot==='slot'?-section.rx*.79:section.rx*[-.43,.14,.70][status.panel-1];
+          const x=shot==='raise'?collarX(profile.widthFactor):shot==='paste'?2.15:shot==='slot'?-section.rx*.79:section.rx*[-.43,.14,.70][status.panel-1];
           const name=shot==='paste'?(status.fill>0?'充填面 '+Math.round(status.fill*100)+'%':'采空区'):
+            shot==='raise'?(status.starter===1?'上分段贯通口':status.pilot===1?'回扩刀盘':status.pilot>0?'导孔孔底':'上分段井口'):
             shot==='slot'?(status.slotOpening?'已形成切割空间':'待形成切割空间'):
             '第 '+status.panel+' 回采分区'+(status.released>=status.panel?' · 采空':' · 原位');
           if(sectionLabel.current.textContent!==name)sectionLabel.current.textContent=name;

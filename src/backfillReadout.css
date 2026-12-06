@@ -1,0 +1,9 @@
+.backfill-readout { margin:12px 0; padding:12px; border:1px solid #b9c8bd; border-radius:8px; background:#f1f4ee; color:#203c37; }
+.backfill-title { display:flex; align-items:baseline; justify-content:space-between; gap:6px; margin-bottom:8px; }
+.backfill-title h3 { margin:0; font-size:15px; }
+.backfill-title strong { font-size:12px; color:#416b5b; }
+.backfill-readout svg { display:block; width:100%; max-height:186px; }
+.backfill-readout dl { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; margin:8px 0 4px; }
+.backfill-readout dt { font-size:11px; color:#526961; }
+.backfill-readout dd { margin:2px 0 0; font-size:13px; font-weight:650; }
+.backfill-readout p { margin:7px 0 0; font-size:12px; line-height:1.55; }

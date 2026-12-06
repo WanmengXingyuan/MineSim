@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {expect,it} from 'vitest';
-import {act,clearance,initialState,mine,parseSave,tick} from './engine';
+import {act,clearance,initialState,mine,parseSave,productionProgress,tick} from './engine';
 import {stopeGeology} from './geology';
 import {createContents} from './s01Contents';
 import {faceHeight,faceZ,headingPlug,headingSurfaceZ,panelBounds,productionBody} from './productionBody';
@@ -29,6 +29,8 @@ it('advances the real heading, opens only the starter slot and exposes one produ
   expect(workShot(state.stopes[0])).toBe('headingRemote');
   state=tick(state,cfg.prepareDuration*.15);view();expect(plug.visible).toBe(false);
   state=tick(state,cfg.prepareDuration*.35);view();
+  state=tick(act(state,id,'startRaise'),cfg.raiseDuration);
+  state=act(state,id,'confirmRaise');
   state=tick(act(state,id,'cut'),cfg.cutDuration/2);view();
   expect(slot.visible).toBe(true);
   state=tick(state,cfg.cutDuration*.14);view();expect(slot.visible).toBe(false);
@@ -107,7 +109,7 @@ it('preserves the shared geological contact and the cut through the middle panel
     longitudinal.update(st);
     const fill=longitudinal.group.getObjectByName('嗣后充填体') as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;
     expect(fill.visible).toBe(true);
-    expect(fill.material.clippingPlanes![0].constant).toBeCloseTo(.62*faceHeight);
+    expect(fill.material.clippingPlanes![0].constant).toBeCloseTo(productionProgress(st).fill*faceHeight);
     expect(longitudinal.group.getObjectByName('第3回采单元')!.visible).toBe(false);
     panels.forEach(g=>g.dispose());mid.dispose();far.dispose();
   }

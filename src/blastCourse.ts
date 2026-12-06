@@ -20,7 +20,7 @@ export function liveCoursePosition(st:Stope):number {
   if(development==='blast')return .24+.19*developmentPhaseProgress(st);
   const recovery=developmentRecovery(st);
   if(recovery)return recovery==='ventilation'?.57:recovery==='inspection'?.86:1;
-  if(st.stage==='planned'||st.stage==='prepared')return 0;
+  if(['planned','raisePending','raiseReview','prepared'].includes(st.stage))return 0;
   if(st.stage==='cut')return .16*(st.job?.progress??0)/100;
   if(st.stage==='drilled')return st.cleared?.21:.16;
   if(st.stage==='ventilating')return st.contaminant>mine.simulation.inspectionThreshold?.57:.86;

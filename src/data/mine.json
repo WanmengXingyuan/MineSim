@@ -65,6 +65,7 @@
   ],
   "simulation": {
     "prepareDuration": 12,
+    "raiseDuration": 16,
     "cutDuration": 10,
     "panelsPerStope": 3,
     "drillDuration": 14,

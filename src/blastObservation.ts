@@ -4,7 +4,7 @@ export type BlastKind = 'heading' | 'slot' | 'production';
 export type BlastObservation = { kind: BlastKind; stopeId: string; panel: number };
 
 export function currentObservation(stope: Stope): BlastObservation {
-  const kind = stope.stage === 'planned' ? 'heading' : stope.stage === 'prepared' ? 'slot' : 'production';
+  const kind = stope.stage === 'planned' ? 'heading' : ['raisePending','raiseReview','prepared'].includes(stope.stage) ? 'slot' : 'production';
   return { kind, stopeId: stope.id, panel: productionProgress(stope).panel };
 }
 

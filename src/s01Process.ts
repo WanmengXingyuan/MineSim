@@ -2,16 +2,20 @@ import * as T from 'three';
 import {S01_LAYOUT as L} from './s01Layout';
 import {sequence,sectionAt} from './s01Rock';
 import {batchGalleryFixtures} from './s01RenderBudget';
-import {developmentPhase,developmentPhaseProgress,developmentRecovery,jobBlocked,productionProgress,type State,type Stope} from './engine';
+import {developmentPhase,developmentPhaseProgress,developmentRecovery,jobBlocked,productionProgress,raisePhase,type State,type Stope} from './engine';
 import {createFaceCarrier,kit} from './productionEquipment';
 import {faceHeight,faceZ,headingSurfaceZ,panelBounds} from './productionBody';
 import {stopeGeology} from './geology';
 import {createReleaseTrace,upperDriftSection} from './productionSection';
+import {raiseCutaway} from './raiseInStope';
+import {backfillHandoff} from './backfillHandoff';
+import {createBackfillBulkhead} from './backfillBulkhead';
 
-export type WorkShot='heading'|'headingRemote'|'slotRig'|'slot'|'rig'|'recovery'|'air'|'draw'|'paste';
+export type WorkShot='heading'|'headingRemote'|'raise'|'slotRig'|'slot'|'rig'|'recovery'|'air'|'draw'|'paste';
 export function workShot(st:Stope):WorkShot{
   const phase=developmentPhase(st);
   if(st.stage==='planned')return phase&&phase!=='drilling'?'headingRemote':'heading';
+  if(st.stage==='raisePending'||st.stage==='raiseReview')return 'raise';
   if(st.stage==='prepared')return phase==='drilling'?'slotRig':'slot';
   if(st.stage==='cut'||st.job?.kind==='drill')return 'rig';
   if(st.stage==='drilled')return 'recovery';
@@ -19,8 +23,9 @@ export function workShot(st:Stope):WorkShot{
   if(st.stage==='ready')return 'draw';
   return 'paste';
 }
-export const longitudinalShot=(s:WorkShot)=>s==='rig'||s==='slotRig'||s==='slot'||s==='recovery'||s==='paste';
+export const longitudinalShot=(s:WorkShot)=>s==='raise'||s==='rig'||s==='slotRig'||s==='slot'||s==='recovery'||s==='paste';
 export function workCaption(st:Stope,shot:WorkShot){
+  if(shot==='raise')return {pending:'上分段反井钻机就位',pilot:'导孔自上分段向下延伸',ream:'扩孔头自下分段向上回扩',handover:'起始井贯通 · 上分段交接',complete:'窄起始井已交接'}[raisePhase(st)];
   const phase=developmentPhase(st);
   if(phase){
     const label=st.job?.kind==='cut'?'切割':'掘进';
@@ -44,6 +49,7 @@ export function workFocus(st:Stope,shot:WorkShot){
     return {eye:[2.62,2.12,face+8.05],at:[-.54,1.14,face+3.35],fov:68};
   }
   if(shot==='headingRemote')return {eye:[1.62,2.77,23.3],at:[-.12,2.13,12.2],fov:55};
+  if(shot==='raise')return {eye:[-6.3,15.5,43.5],at:[-6.2,13,3.1],fov:44};
   if(shot==='rig'||shot==='slotRig'){
     const face=shot==='slotRig'?-5.75:panelWorkX[panel-1];
     return {eye:[face+1.0,L.upperY+2.06,L.upperOreZ+7.40],at:[face+2.85,L.upperY+1.02,L.upperOreZ-.17],fov:37};
@@ -66,6 +72,8 @@ export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,m
   faceLamp.position.set(-.38,2.04,-1.32);faceLamp.target.position.set(.1,1.12,-4.5);
   rig.group.add(faceLamp,faceLamp.target);
   const header=upperDriftSection(map,k);group.add(header.group);
+  const collar=raiseCutaway(profile.widthFactor,true);
+  header.group.traverse(o=>{if(o instanceof T.Mesh&&!Array.isArray(o.material))collar.bind(o.material);});
   const trace=createReleaseTrace(profile.seed,profile.oreColor);group.add(trace.ore);
   const supports=Array.from({length:7},(_,i)=>{
     const y=i<4?0:L.upperY,z=i<4?5+i*3.45:8+(i-4)*3.15;
@@ -127,7 +135,7 @@ export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,m
   // Components visible in the longitudinal exposure and from the working level.
   const pipework=new T.Group(),stream=new T.Group();sectionPlant.add(pipework,stream);
   const pipeMat=k.mat(0x8f9f97,.59,.38),flange=k.mat(0x53625e,.53,.48);
-  const deliveryY=29.3,deliveryZ=3.15;
+  const deliveryY=29.3,deliveryZ=1.65;
   cylinder(pipework,pipeMat,[8.15,deliveryY,deliveryZ],[-.22,deliveryY,deliveryZ],.166,.166,14);
   for(let x=.4;x<7.9;x+=1.72){
     cylinder(pipework,flange,[x-.050,deliveryY,deliveryZ],[x+.050,deliveryY,deliveryZ],.225,.225,14);
@@ -141,20 +149,13 @@ export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,m
     const material=k.mat(0xabafa3-i*0x050403,.91,.04);
     const r=k.mesh(stream,new T.TorusGeometry(.63,.035,6,32),material,[0,0,0]);r.rotation.x=-Math.PI/2;return r;
   });
-  // A low bulkhead spans the drawpoint connector only after the final truck clears.
-  const bulkhead=new T.Group();bulkhead.position.set(0,0,2.52);workPlant.add(bulkhead);
-  const concrete=k.mat(0x7f8782,.94,.03);
-  box(bulkhead,concrete,[0,1.0,0],[5.45,2.0,.46]);
-  for(const x of [-2.36,-1.18,0,1.18,2.36]){
-    box(bulkhead,steel,[x,.99,.27],[.106,1.98,.087]);
-    cylinder(bulkhead,steel,[x,.17,.41],[x,1.25,.26],.051);
-  }
-  for(const y of [.45,1.42])box(bulkhead,steel,[0,y,.31],[5.35,.09,.077]);
-  batchGalleryFixtures(bulkhead);batchGalleryFixtures(pipework);
+  const bulkhead=createBackfillBulkhead();
+  sectionPlant.add(bulkhead.group);
+  batchGalleryFixtures(pipework);
   const up=new T.Vector3(0,1,0),axis=new T.Vector3(),top=new T.Vector3(-.56,deliveryY-.64,deliveryZ),end=new T.Vector3();
 
   function update(st:Stope,state:State,time=state.time,section=false,poseSt=st){
-    const p=productionProgress(st),shot=workShot(st),phase=developmentPhase(st);
+    const p=productionProgress(st),shot=workShot(st),phase=developmentPhase(st);collar.update(p);
     // Smooth motion within the committed phase; switching crews or removing
     // rock is always tied to the same authoritative snapshot as the ledger.
     const effectProgress=phase===developmentPhase(poseSt)?developmentPhaseProgress(poseSt):1;
@@ -192,12 +193,13 @@ export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,m
     }
     const color=st.stage==='ventilating'?(state.systems.fan?0xffb651:0xc94739):st.inspected?0x79c990:0x657679;
     signal.color.setHex(color);signal.emissive.setHex(color);
-    const filling=st.job?.kind==='fill';
-    sectionPlant.visible=filling||p.fill>0||st.stage==='empty';
-    bulkhead.visible=Boolean(filling||p.fill>0);
-    stream.visible=Boolean(filling&&p.fill<.95&&!jobBlocked(state,st));
+    const handoff=backfillHandoff(st);
+    const surface=p.fill*faceHeight;
+    sectionPlant.visible=st.job?.kind==='fill'||p.fill>0||st.stage==='empty';
+    bulkhead.update(handoff.closure,surface);
+    stream.visible=handoff.phase==='placing'&&!jobBlocked(state,st)&&surface<top.y-.05;
     if(stream.visible){
-      const face=p.fill*faceHeight;end.set(-.56,Math.max(.05,face),Math.min(deliveryZ,face*.22+.02));
+      end.set(top.x,Math.max(.05,surface),top.z);
       axis.subVectors(top,end);chute.scale.y=axis.length();chute.position.copy(end).lerp(top,.5);
       // Unit cylinder starts at its centre, not its lower attachment.
       chute.quaternion.setFromUnitVectors(up,axis.normalize());

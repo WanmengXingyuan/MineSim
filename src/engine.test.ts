@@ -3,7 +3,13 @@ import {act,blockReason,clearance,initialState,lastTruckReturning,mine,parseSave
 import type {State} from './engine';
 import {throughGrateFraction} from './truckDumpMotion';
 const id='S-01';
-function drilled(){let s=initialState();s=tick(act(s,id,'prepare'),13);s=tick(act(s,id,'cut'),10);return tick(act(s,id,'drill'),15);}
+function openSlot(start:State,id:string) {
+  const cfg=mine.simulation;
+  let s=tick(act(start,id,'prepare'),cfg.prepareDuration);
+  s=tick(act(s,id,'startRaise'),cfg.raiseDuration);
+  return tick(act(act(s,id,'confirmRaise'),id,'cut'),cfg.cutDuration);
+}
+function drilled(){return tick(act(openSlot(initialState(),id),id,'drill'),15);}
 function blasted(){return act(clearance(drilled(),id,true),id,'blast');}
 // A historical v6 stope already had all 600 t broken in one release. Preserve the
 // existing haulage/stopped-equipment regression fixtures against that migrated state.
@@ -26,7 +32,7 @@ function finishTransport(state: State) {
   return s;
 }
 function cycle(s:State,id:string){
-  s=tick(act(s,id,'prepare'),13);s=tick(act(s,id,'cut'),10);
+  s=openSlot(s,id);
   for(let i=0;i<mine.simulation.panelsPerStope;i++){
     s=tick(act(s,id,'drill'),15);s=act(clearance(s,id,true),id,'blast');
     s=act(tick(s,12),id,'inspect');s=finishTransport(act(s,id,'muck'));
@@ -205,7 +211,7 @@ describe('engineering teaching state machine',()=>{
     const {grizzly:_grizzly,pass:_pass,...v4}=half;
     const old={...v4,version:4,bin:15};
     const restored=parseSave(old);
-    expect(restored.version).toBe(7);
+    expect(restored.version).toBe(8);
     expect(restored.pass).toEqual({settled:0,transit:[]});
     expect(restored.stopes[0].truck.cargo).toBe(15);
     expect(restored.bin).toBe(15);
@@ -301,7 +307,7 @@ describe('engineering teaching state machine',()=>{
     expect(end.grizzly).toEqual({oversize:0,phase:'idle',progress:0});
     expect(mass(end)).toBeCloseTo(3600,8);
   });
-  it('high water blocks active work and pump recovery resumes it',()=>{let s=initialState();s.systems.pump=false;s.water=66;s=act(s,id,'prepare');expect(s.stopes[0].job).toBeNull();s=toggleSystem(s,'pump');s=tick(s,5);s=act(s,id,'prepare');s=tick(s,1);const progress=s.stopes[0].job!.progress;s.systems.pump=false;s.water=70;s=tick(s,2);expect(s.stopes[0].job!.progress).toBe(progress);s=tick(toggleSystem(s,'pump'),30);expect(s.stopes[0].stage).toBe('prepared');});
+  it('high water blocks active work and pump recovery resumes it',()=>{let s=initialState();s.systems.pump=false;s.water=66;s=act(s,id,'prepare');expect(s.stopes[0].job).toBeNull();s=toggleSystem(s,'pump');s=tick(s,5);s=act(s,id,'prepare');s=tick(s,1);const progress=s.stopes[0].job!.progress;s.systems.pump=false;s.water=70;s=tick(s,2);expect(s.stopes[0].job!.progress).toBe(progress);s=tick(toggleSystem(s,'pump'),30);expect(s.stopes[0].stage).toBe('raisePending');});
   it('bounds every inventory through all 120 buckets and 20 truckloads',()=>{
     let s=act(ready(),id,'muck');
     for(let i=0;i<8000 && s.surface<600;i++){

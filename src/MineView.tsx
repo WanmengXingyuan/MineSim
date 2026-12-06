@@ -2,7 +2,8 @@ import { stopeStatus } from './stopeStatus';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { developmentPhase, jobBlocked, lastTruckReturning, mine, productionProgress, tick, truckDischargeLabel } from './engine';
+import { developmentPhase, jobBlocked, lastTruckReturning, mine, productionProgress, raisePhase,tick, truckDischargeLabel } from './engine';
+import {backfillHandoff} from './backfillHandoff';
 import type { State, Stope } from './engine';
 import { TO_GRATE, parcelRelease, sillFraction, truckBedAngle } from './truckDumpMotion';
 import { truckRoutePose } from './s01TruckRoute';
@@ -12,6 +13,7 @@ import {dipOffset, stopeGeology} from './geology';
 import {createVeinEnvelope} from './veinEnvelope';
 import {outlineAt,rubbleGeometry,stopeGeometry} from './mineStopeGeometry';
 import {panelWindow,starterOpeningEnd} from './panelLayout';
+import {splitRaiseCore} from './raiseEquipment';
 
 type Props={state:State;selected:string;onSelect:(id:string)=>void;view:'overview'|'focus';air:boolean;rock:boolean;reset:number;running?:boolean;speed?:number};
 const palette={ore:0xdba65c,excavated:0x234e60,fill:0x68b7ac,selected:0x9cf8d9};
@@ -28,10 +30,12 @@ function stageCue(st: Stope, state: State, running: boolean) {
     const hold=jobBlocked(state,st);
     const phase=developmentPhase(st);
     const development=phase==='drilling'?'工作面凿岩，岩面保持原位':phase==='withdrawn'?'设备撤离，作业区封闭':phase==='blast'?'爆破落岩，开挖轮廓已更新':'爆后通风与清渣';
-    const details={prepare:development,cut:development,drill:`第 ${productionProgress(st).panel} 回采单元 · 上部工作面`,muck:`${truckDischargeLabel(st)} · 本车 ${Number(st.truck.cargo.toFixed(1))} t`,fill:'充填料由上部送入采空区'};
+    const details={prepare:development,startRaise:raisePhase(st)==='pilot'?'细导孔向下延伸':'自下分段向上扩孔',cut:development,drill:`第 ${productionProgress(st).panel} 回采单元 · 上部工作面`,muck:`${truckDischargeLabel(st)} · 本车 ${Number(st.truck.cargo.toFixed(1))} t`,fill:'采空区充填 · '+Math.round(productionProgress(st).fill*100)+'%'};
     return [`${stopeStatus(state,st)} ${pct(st.job.progress)}`,hold || (!running?'模拟暂停':details[st.job.kind])];
   }
   switch(st.stage){
+    case 'raisePending':return ['反井钻机就位','两分段之间尚保持原岩'];
+    case 'raiseReview':return ['窄起始井已贯通','等待上分段交接，切割区保留'];
     case 'ventilating':return [state.systems.fan?'通风待检':'停风封闭',`污染指数 ${st.contaminant.toFixed(1)} · ${state.systems.fan?(st.contaminant<=mine.simulation.inspectionThreshold?'等待检查放行':'局部残留'):'通风机已停'}`];
     case 'curing':return [`充填养护 ${pct(st.cure)}`,running?'充填体占据原采空区':'模拟暂停'];
     case 'complete':return ['充填已验收','采场生产循环完成'];
@@ -59,7 +63,7 @@ export default function MineView(props:Props){
     const el=host.current;if(!el)return;
     let renderer:THREE.WebGLRenderer;
     try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});}catch{setFailed(true);return;}
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.localClippingEnabled=true;
     el.appendChild(renderer.domElement);
     const loseContext = () => setFailed(true);
     renderer.domElement.addEventListener('webglcontextlost',loseContext);
@@ -183,9 +187,14 @@ export default function MineView(props:Props){
       });
       const drillY = profile.upperLevel;
       const drillCentreZ = s.z+(drillY-s.level)*dipOffset;
-      const starter=new THREE.Mesh(stopeGeometry(s,1,0,starterOpeningEnd),oreMaterial);
+      const starter=splitRaiseCore(s.level+2,drillY+2,(a,b,planes)=>{
+        const m=oreMaterial.clone();m.clippingPlanes=planes;
+        return new THREE.Mesh(stopeGeometry(s,1,a*starterOpeningEnd,b*starterOpeningEnd),m);
+      });
       const slit=new THREE.Mesh(stopeGeometry(s,1,starterOpeningEnd,panelWindow(1).start),oreMaterial);
-      group.add(starter,slit);
+      group.add(starter.core,slit);
+      const raiseHead=new THREE.Mesh(new THREE.ConeGeometry(1,1.32,10),new THREE.MeshBasicMaterial({color:0xe6b567,depthTest:false}));
+      raiseHead.renderOrder=5;group.add(raiseHead);
       const point = (x:number,y:number,z:number)=>new THREE.Vector3(s.x+x,y,z);
       const highlight = (color:number)=>new THREE.MeshBasicMaterial({color,depthTest:false,transparent:true,opacity:.96});
       function heading(y:number,entry:number,face:number,color:number) {
@@ -238,7 +247,7 @@ export default function MineView(props:Props){
       tag('上部凿岩巷',point(0,drillY,drillCentreZ+2),new THREE.Vector3(16,14,19),tags);
       tag('出矿点',mouth.position,new THREE.Vector3(22,12,10),tags);
       tag('运输巷',point(-25,s.level,34),new THREE.Vector3(-8,9,24),tags);
-      return {group,edge,contents,panels,starter,slit,id,tags,mouth,upperHeading,lowerHeading,localRoads,contacts,
+      return {group,edge,contents,panels,starter,raiseHead,slit,id,tags,mouth,upperHeading,lowerHeading,localRoads,contacts,
         drillY,drillCentreZ,faceCursor,rig,dust,dustMat,delivery,drawbellOpen:false,lastFraction:1,lastRubble:false,lastReleased:-1,lastLegacy:false};
     });
     const airGroup=new THREE.Group();scene.add(airGroup);
@@ -382,15 +391,20 @@ export default function MineView(props:Props){
             const {start,end}=panelWindow(index+1);
             panel.geometry.dispose();panel.geometry=stopeGeometry(meta,1,start,end,prepared);
           });
-          part.starter.geometry.dispose();part.starter.geometry=stopeGeometry(meta,1,0,starterOpeningEnd,prepared);
           part.slit.geometry.dispose();part.slit.geometry=stopeGeometry(meta,1,starterOpeningEnd,panelWindow(1).start,prepared);
         }
         part.panels.forEach((panel,index)=>{
           panel.visible=!filled && index>=sequence.released && st.solid>0;
         });
-        part.starter.visible=st.stage==='planned' && !filled;
+        part.starter.update(sequence);
+        part.raiseHead.visible=kind==='startRaise';
+        if(part.raiseHead.visible){
+          const pilot=raisePhase(st)==='pilot',height=pilot?1-sequence.pilot:sequence.starter;
+          const [left,right]=outlineAt(meta,height);part.raiseHead.position.lerpVectors(left,right,starterOpeningEnd/2);
+          part.raiseHead.rotation.z=pilot?Math.PI:0;part.raiseHead.scale.setScalar(pilot?.65:1.22);
+        }
         part.slit.visible=sequence.slotOpening===0 && !filled;
-        const fraction=filled ? (filling ? (st.job?.progress??0)/100 : 1)
+        const fraction=filled ? sequence.fill
           : rubble ? .58*st.broken/meta.reserve : 0;
         const mesh=part.contents;
         mesh.visible=fraction>0;
@@ -401,7 +415,7 @@ export default function MineView(props:Props){
           part.lastReleased=sequence.released;part.lastLegacy=sequence.legacyRelease;
         }
         const topY=THREE.MathUtils.lerp(meta.level+2,part.drillY+2,fraction);
-        part.delivery.visible=filling&&fraction<1&&!jobBlocked(p.state,st);
+        part.delivery.visible=filling&&backfillHandoff(st).phase==='placing'&&!jobBlocked(p.state,st);
         const drop=Math.max(0,part.drillY+4-topY);
         part.delivery.position.set(meta.x,topY+drop/2,part.drillCentreZ);
         part.delivery.scale.y=drop;

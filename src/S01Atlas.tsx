@@ -170,7 +170,9 @@ function ProductionSection({st}:{st:Stope}) {
   const slotEdge=left+panelWindow(1).start*width, panelWidth=(right-slotEdge)/p.panels;
   const openEdge=slotEdge+panelWidth*p.released;
   const starterEdge=left+starterOpeningEnd*width;
-  const starterReady=st.stage!=='planned';
+  const starterReady=p.starter>.99999;
+  const pilotX=starterEdge-4;
+  const pilotToe=top+(floor-top)*p.pilot,reamFront=floor-(floor-top)*p.starter;
   const faceEdge=p.released>0?openEdge:p.slotOpening>0?slotEdge:starterEdge;
   const trace=st.job?.kind==='drill'||st.stage==='drilled' ? p.drill : 0;
   const collarX=slotEdge+(p.panel-.5)*panelWidth;
@@ -204,7 +206,8 @@ function ProductionSection({st}:{st:Stope}) {
         <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={`url(#${id}-ore)`}/>
         <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={mineral} opacity=".12"/>
         {p.headingOpening>0 && <path d={footprint(0,1,drawbellRoof)} fill="#102027"/>}
-        {starterReady && !p.slotOpening && <rect x={left-8} y={top-12} width={starterEdge-left+8} height={floor-top+20} fill="#102027"/>}
+        {p.pilot>0&&!p.slotOpening&&<path d={`M${pilotX} ${top-4}V${pilotToe}`} stroke="#122025" strokeWidth="3.4"/>}
+        {p.starter>0&&!p.slotOpening&&<rect x={left-8} y={reamFront} width={starterEdge-left+8} height={floor-reamFront+1} fill="#102027"/>}
         {p.slotOpening>0 && <rect x={left-8} y={floor-(floor-top+12)*p.slotOpening} width={slotEdge-left+8} height={floor-top+16} fill="#102027"/>}
         {p.released>0 && <rect x={slotEdge-.5} y={top-12} width={openEdge-slotEdge+1} height={floor-top+18} fill="#102027"/>}
         {Array.from({length:p.panels-1},(_,i)=>slotEdge+(i+1)*panelWidth).map(x=><line key={x} x1={x} y1={top} x2={x} y2={floor} stroke="#b8a077" strokeDasharray="5 6" opacity=".8"/>)}
@@ -217,9 +220,13 @@ function ProductionSection({st}:{st:Stope}) {
         {p.fill>0&&<rect x={left-8} y={floor-(floor-top+15)*p.fill} width={width+16} height={floor-top+19} fill={`url(#${id}-fill)`}/>}
       </g>
       {track(top-7)}{track(floor+6)}
+      {st.job?.kind==='startRaise'&&<g aria-label={p.pilot<1?'导孔钻头向下':'扩孔刀盘向上'}>
+        <path d={`M${pilotX} ${top-8}V${p.pilot<1?pilotToe:reamFront}`} stroke="#dfc997" strokeWidth="1.4"/>
+        <path d={p.pilot<1?`M${pilotX-2.7} ${pilotToe-3}h5.4l-2.7 5Z`:`M${pilotX-5} ${reamFront+3}l5-5 5 5-2 2h-6Z`} fill="#efbb6d"/>
+      </g>}
       <Note x={465} y={62} title={geo.upperLevel+' m'} leader="M452 58h9"/>
       <Note x={465} y={251} title={geo.level+' m'} leader="M452 245h9"/>
-      <Stamp x={18} y={48} text={trace>0?'金线为孔迹，圆点为孔底':'拱口为穿脉巷投影'}/>
+      <Stamp x={18} y={48} text={st.job?.kind==='startRaise'?(p.pilot<1?'导孔向下 · '+Math.round(p.pilot*100)+'%':'回扩向上 · '+Math.round(p.starter*100)+'%'):trace>0?'金线为孔迹，圆点为孔底':'拱口为穿脉巷投影'}/>
       {starterReady && p.released<p.panels && <Stamp x={542} y={48} side="end" text={p.slotOpening?'青线为当前自由面':'青线为起始空区岩壁'}/>}
       {Array.from({length:p.legacyRelease?1:p.panels},(_,i)=><g key={i}>
         <path d={`M${slotEdge+i*panelWidth+6} 266v4h${(p.legacyRelease?right-slotEdge:panelWidth)-12}v-4`} stroke={i<p.released?'#89af9e':'#827556'} fill="none"/>
@@ -323,6 +330,6 @@ export default function S01Atlas({state,selected='S-01'}:{state:State;selected?:
       </>}
       {plate==='tip'&&<figure><figcaption>卸矿支巷纵剖 · 碎石机{breakerStatus(state)}</figcaption><TipSection state={state} st={st}/></figure>}
     </div>
-    <p className="s01a-foot">{plate==='work'?'切割端位于左侧。窄起始空区在采准交接时形成，切割后槽壁向相邻区开放。深色为空区，棕色斜纹为原岩，底部碎矿等待装运。':plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过中间分区的出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
+    <p className="s01a-foot">{plate==='work'?'切割端位于左侧。导孔向下贯通，刀盘从下分段回扩出窄起始井。后续切割才打开余下的切割区，向相邻回采单元暴露槽壁。棕色斜纹表示原岩。':plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过中间分区的出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
   </section>;
 }

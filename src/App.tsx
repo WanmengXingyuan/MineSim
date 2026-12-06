@@ -1,6 +1,8 @@
 import { stopeStatus } from './stopeStatus';
 import { useEffect, useRef, useState } from 'react';
 import MineView from './MineView';
+import StarterRaiseView from './StarterRaiseView';
+import BackfillReadout from './BackfillReadout';
 import MineDrawings from './MineDrawings';
 import S01Showcase from './S01Showcase';
 import S01Atlas from './S01Atlas';
@@ -12,12 +14,13 @@ import { createProductionLesson } from './lesson';
 import { stopeGeology } from './geology';
 import { hasPanelChoice, LessonChooser, ProductionReadings, phaseGuide, workflowIndex, workflowSteps, type LessonPoint } from './productionUi';
 import { act, availableAction, blockReason, clearance, deliveredToPass, initialState, jobBlocked, mine, parseSave, passInventory, productionProgress, tick, toggleSystem, truckDischargeLabel, actionLabels } from './engine';
-import type { State } from './engine';
+import type { State, Stope } from './engine';
 import { breakerStatus } from './breakerLabels';
 import BlastObservationDialog from './BlastObservationDialog';
 import { committedBlast, currentObservation, type BlastObservation } from './blastObservation';
 
 type MineViewMode = 'overview' | 'focus' | 'section' | 'showcase';
+const atStarter=(st:Stope|undefined)=>st?.stage==='raisePending'||st?.stage==='raiseReview';
 function workingStope(state: State) {
   return state.stopes.find(st => st.job || (st.stage !== 'planned' && st.stage !== 'complete'));
 }
@@ -25,13 +28,13 @@ function selectOnRestore(state: State) {
   return workingStope(state)?.id ?? state.stopes.find(st => st.stage !== 'complete')?.id ?? state.stopes[0].id;
 }
 
-const STORAGE='minesim.ms01.v7';
+const STORAGE='minesim.ms01.v8';
 const fmt=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:2});
 const stamp=(n:number)=>`${String(Math.floor(n/60)).padStart(2,'0')}:${String(Math.floor(n%60)).padStart(2,'0')}`;
 function Icon({name,size=20}:{name:string;size?:number}){const paths:Record<string,string>={mountain:'M3 19 9 6l4 8 3-5 5 10H3Z M9 6l2 4H7',cube:'m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v8',fan:'M12 12c-7-9 4-13 4-6 0 3-4 6-4 6Zm0 0c11-2 9 10 3 7-3-1-3-7-3-7Zm0 0c-4 10-13 2-7-1 3-2 7 1 7 1Z',water:'M12 3C10 7 5 11 5 15a7 7 0 0 0 14 0c0-4-5-8-7-12Z',lift:'M5 3h14M12 3v5M7 8h10v12H7V8Zm0 6h10',play:'m8 5 11 7-11 7V5Z',pause:'M8 5v14M16 5v14',book:'M12 6c-3-3-7-3-10-2v15c3-1 7-1 10 2 3-3 7-3 10-2V4c-3-1-7-1-10 2Zm0 0v15',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',reset:'M4 10a8 8 0 1 1 1 8M4 3v7h7',check:'m5 12 4 4L19 6',clock:'M12 7v5l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',layers:'m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5',info:'M12 11v6m0-10v1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',close:'m6 6 12 12M18 6 6 18'};return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]??paths.cube}/></svg>;}
 function download(name:string,text:string){const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export default function App(){
-  const [loaded]=useState(()=>{try{const text=localStorage.getItem(STORAGE) ?? localStorage.getItem('minesim.ms01.v6') ?? localStorage.getItem('minesim.ms01.v5') ?? localStorage.getItem('minesim.ms01.v4') ?? localStorage.getItem('minesim.ms01.v3') ?? localStorage.getItem('minesim.ms01.v2') ?? localStorage.getItem('minesim.ms01.v1');return {state:text?parseSave(JSON.parse(text)):initialState(),notice:text?'已恢复本地存档，模拟处于暂停状态。':''};}catch{return {state:initialState(),notice:'本地存档不可用，已安全建立新模拟。'};}});
+  const [loaded]=useState(()=>{try{const text=localStorage.getItem(STORAGE) ?? localStorage.getItem('minesim.ms01.v7') ?? localStorage.getItem('minesim.ms01.v6') ?? localStorage.getItem('minesim.ms01.v5') ?? localStorage.getItem('minesim.ms01.v4') ?? localStorage.getItem('minesim.ms01.v3') ?? localStorage.getItem('minesim.ms01.v2') ?? localStorage.getItem('minesim.ms01.v1');return {state:text?parseSave(JSON.parse(text)):initialState(),notice:text?'已恢复本地存档，模拟处于暂停状态。':''};}catch{return {state:initialState(),notice:'本地存档不可用，已安全建立新模拟。'};}});
   const [mineState, setMineState] = useState<State>(loaded.state);
   const [lessonState, setLessonState] = useState<State | null>(null);
   const inLesson = lessonState !== null;
@@ -43,7 +46,7 @@ export default function App(){
   const clockControls=useRef<{hold:()=>void;resume:()=>void}|null>(null);
   const [selected,setSelected]=useState(() => selectOnRestore(loaded.state)),[running,setRunning]=useState(false),[speed,setSpeed]=useState(1);
   const [view,setView]=useState<MineViewMode>('showcase');
-  const [camera,setCamera]=useState<'cutaway'|'inside'|'atlas'>('cutaway');
+  const [camera,setCamera]=useState<'cutaway'|'inside'|'atlas'|'raise'>(()=>atStarter(loaded.state.stopes.find(area=>area.id===selected))?'raise':'cutaway');
   const [capture,setCapture]=useState(false);
   const stationSequence=useRef(0);
   const [stationRequest,setStationRequest]=useState({pass:0,breaker:0,work:0});
@@ -60,6 +63,8 @@ export default function App(){
       return;
     }
     setSelected(id);
+    if(atStarter(state.stopes.find(area=>area.id===id))) setCamera('raise');
+    else if(camera==='raise') setCamera('inside');
     setExpanded(false);
     setStationRequest({pass:0,breaker:0,work:0});
   }
@@ -87,7 +92,10 @@ export default function App(){
     clockControls.current?.resume();
   }
   function commitOperation(after:State) {
-    const observed = committedBlast(activeState.current,after);
+    const before=activeState.current;
+    if(!atStarter(before.stopes.find(area=>area.id===selected)) && atStarter(after.stopes.find(area=>area.id===selected)))
+      setCamera('raise');
+    const observed = committedBlast(before,after);
     setState(after);
     if (observed) openObservation(observed,true);
   }
@@ -108,7 +116,7 @@ export default function App(){
     setLessonPoint(point);
     setSelected(id);
     setView('showcase');
-    setCamera('inside');
+    setCamera(point==='raise'||point==='raiseReview'?'raise':'inside');
     setStationRequest(point==='muck'?{pass:-sequence,breaker:0,work:0}:{pass:0,breaker:0,work:sequence});
     setCapture(point==='muck');
     setRunning(false);
@@ -209,14 +217,15 @@ export default function App(){
   function execute() {
     if (!action || reason) return;
     commitOperation(act(activeState.current,selected,action));
-    if (view==='showcase' && camera!=='atlas') {
+    if (action==='startRaise') setCamera('raise');
+    else if (view==='showcase' && camera!=='atlas' && (camera!=='raise'||action==='cut')) {
       setCamera('inside');
       const sequence=++stationSequence.current;
       setStationRequest(action==='muck'?{pass:-sequence,breaker:0,work:0}:{pass:0,breaker:0,work:sequence});
     }
-    if (!['inspect','accept','blast'].includes(action)) setRunning(true);
+    if (!['inspect','accept','blast','confirmRaise'].includes(action)) setRunning(true);
   }
-  async function importSave(file:File|undefined){if(!file)return;try{if(file.size>2_000_000)throw Error('文件过大');const restored=parseSave(JSON.parse(await file.text()));setRunning(false);setState(restored);chooseStope(selectOnRestore(restored));setNotice('存档已导入，模拟已暂停。');}catch{setNotice('导入失败：文件格式、版本或矿量校验不通过。当前模拟未改变。');}if(upload.current)upload.current.value='';}
+  async function importSave(file:File|undefined){if(!file)return;try{if(file.size>2_000_000)throw Error('文件过大');const restored=parseSave(JSON.parse(await file.text()));setRunning(false);setState(restored);const id=selectOnRestore(restored);setSelected(id);setExpanded(false);setStationRequest({pass:0,breaker:0,work:0});setCamera(atStarter(restored.stopes.find(area=>area.id===id))?'raise':'cutaway');setNotice('存档已导入，模拟已暂停。');}catch{setNotice('导入失败：文件格式、版本或矿量校验不通过。当前模拟未改变。');}if(upload.current)upload.current.value='';}
   return <div className="app-shell">
     <header className="topbar"><div className="brand"><div className="brand-mark"><Icon name="mountain" size={28}/></div><div><strong>MineSim<span>MS–01</span></strong><small>地下金属矿山综合模拟系统</small></div></div><nav aria-label="应用导航"><span className="active-nav">矿山模拟</span><button onClick={()=>setModal('help')}><Icon name="book" size={17}/>工程与操作指南</button></nav><div className="header-tools"><span className="offline"><i/>离线就绪</span><button className="icon-button" title="导出存档" aria-label="导出存档" onClick={()=>{download(`MineSim-${Math.floor(state.time)}.json`,JSON.stringify(state,null,2));setNotice('存档已导出，可在另一台电脑导入。');}}><Icon name="download"/></button><button className="icon-button" title="重置模拟" disabled={inLesson} aria-label="重置模拟" onClick={()=>setModal('reset')}><Icon name="reset"/></button></div></header>
     <div className="workspace">
@@ -225,7 +234,7 @@ export default function App(){
         {mine.levels.filter(level=>mine.stopes.some(m=>m.level===level)).map(level=><section className="level-group" key={level}><h2><Icon name="layers" size={16}/>{level} m 中段 <span>{mine.stopes.filter(m=>m.level===level).length} 采场</span></h2>{mine.stopes.filter(x=>x.level===level).map(m=>{const s=state.stopes.find(x=>x.id===m.id)!;return <button key={m.id} className={`stope-item ${selected===m.id?'selected':''}`} onClick={()=>chooseStope(m.id)} aria-pressed={selected===m.id}><span className={`stope-symbol ${s.stage==='complete'?'done':''}`}><Icon name={s.stage==='complete'?'check':'cube'} size={18}/></span><span><b>{m.id}<small>{stopeGeology(m.id).sector}</small></b><em>{stopeStatus(state,s)}</em></span>{selected===m.id&&<span className="selected-bar"/>}</button>;})}</section>)}
         <div className="sidebar-bottom"><span className="eyebrow">PRODUCTION OBJECTIVE</span><p>完成六个采场的回采与充填</p><div className="thin-progress"><i style={{width:`${complete/6*100}%`}}/></div><div className="objective-count"><strong>{complete}<small> / 6</small></strong><span>采场已验收</span></div><button className="text-button" disabled={inLesson} onClick={()=>upload.current?.click()}>导入演示存档</button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e=>void importSave(e.target.files?.[0])}/></div>
       </aside>
-      <main className="main"><div className="page-title"><div><span className="eyebrow">OPERATIONS CONTROL</span><h2>矿山运行总览</h2></div><div className="simulation-tag"><Icon name="clock" size={16}/><span>模拟时钟 <b>{stamp(state.time)}</b></span><span className={`run-tag ${running && !observation?'live':''}`}>{observation?'回放中 · 已暂停':running?'运行中':'已暂停'}</span></div></div>
+      <main className="main"><div className="page-title"><div><span className="eyebrow">OPERATIONS CONTROL</span><h2>矿山运行总览</h2></div><a className="operation-jump" href="#mine-commands">当前作业<span aria-hidden="true"> ↓</span></a><div className="simulation-tag"><Icon name="clock" size={16}/><span>模拟时钟 <b>{stamp(state.time)}</b></span><span className={`run-tag ${running && !observation?'live':''}`}>{observation?'回放中 · 已暂停':running?'运行中':'已暂停'}</span></div></div>
         <section className="metrics" aria-label="矿山指标"><div className="metric"><span>累计提升至地表 <Icon name="lift" size={17}/></span><strong>{fmt(state.surface)}<small>t</small></strong><em>计划总矿量 3,600 t</em></div><div className="metric"><span>井底矿仓 <Icon name="cube" size={17}/></span><strong>{fmt(state.bin)}<small>/ 180 t</small></strong><div className="mini-bar"><i style={{width:`${state.bin/180*100}%`}}/></div></div><div className="metric"><span>通风状态 <Icon name="fan" size={17}/></span><strong className={state.systems.fan?'green':'amber'}>{state.systems.fan?'运行正常':'已停机'}</strong><em>示意通风路径 · 非网络解算</em></div><div className="metric"><span>集水仓水位 <Icon name="water" size={17}/></span><strong className={state.water>=65?'amber':''}>{Math.round(state.water)}<small>%</small></strong><em>{state.water>=65?'高水位联锁已触发':'演示联锁阈值 65%'}</em></div></section>
         <section className={`viewport-panel ${expanded ? 'expanded-viewport' : ''}`} id="mine-viewport" tabIndex={-1}>
           <div className="viewport-top view-select">
@@ -242,19 +251,19 @@ export default function App(){
           {view==='showcase' ? <>
             <div className="exhibit-tools">
               <div className="exhibit-tabs" role="group" aria-label="作业现场观察方式">
-                {(['cutaway','inside','atlas'] as const).map(mode=>
+                {(['cutaway','inside','atlas','raise'] as const).map(mode=>
                   <button key={mode} aria-pressed={camera===mode} onClick={()=>setCamera(mode)}>
-                    {{cutaway:'剖切观察',inside:'巷内观察',atlas:'平面与剖面'}[mode]}
+                    {{cutaway:'剖切观察',inside:'巷内观察',atlas:'平面与剖面',raise:'起始井纵剖'}[mode]}
                   </button>)}
               </div>
               <div className="exhibit-window">
-                {camera!=='atlas' && <button type="button" aria-pressed={economy} onClick={()=>setEconomy(value=>!value)}
+                {camera!=='atlas' && camera!=='raise' && <button type="button" aria-pressed={economy} onClick={()=>setEconomy(value=>!value)}
                   title="降低三维绘制开销，再次点击恢复自动画质">流畅画质</button>}
-                {camera!=='atlas' && <button onClick={()=>setCameraReset(n=>n+1)} title="复位现场视角" aria-label="复位现场视角"><Icon name="reset" size={15}/></button>}
+                {camera!=='atlas' && camera!=='raise' && <button onClick={()=>setCameraReset(n=>n+1)} title="复位现场视角" aria-label="复位现场视角"><Icon name="reset" size={15}/></button>}
                 <button onClick={()=>setExpanded(!expanded)} aria-pressed={expanded}>{expanded?'收起观察':'放大观察'}</button>
               </div>
             </div>
-            {camera==='atlas'?<S01Atlas key={selected} state={state} selected={selected}/>:<div className="exhibit-frame">
+            {camera==='raise'?<StarterRaiseView key={selected} stope={st} running={running && !observation} speed={speed} blocked={Boolean(pausedJob)}/>:camera==='atlas'?<S01Atlas key={selected} state={state} selected={selected}/>:<div className="exhibit-frame">
               <S01Showcase key={selected+(inLesson?'-rehearsal':'-mine')} selected={selected} workRequest={stationRequest.work} rehearsal={inLesson} economy={economy} passRequest={stationRequest.pass} breakerRequest={stationRequest.breaker} state={state} cameraMode={camera} reset={cameraReset} running={running && !observation} speed={speed}/>
             </div>}
             {st.stage!=='ready' && !st.unload && st.truck.position===0 && state.grizzly.phase==='idle' ? <ProductionReadings st={st}/> : <div className={`handoff-strip ${atPass?'station-handoff':''}`} aria-label={selected+' 装运状态'}>
@@ -273,7 +282,8 @@ export default function App(){
           <div className="scene"><MineView state={state} selected={selected} onSelect={chooseStope} view={view} air={air} rock={rock} reset={cameraReset} running={running && !observation} speed={speed}/><div className="scene-caption"><span>{view==='focus'?'采场作业':'矿山全景'}</span><p>{selected} · {meta.level} m</p></div><div className="scene-controls"><button aria-pressed={rock} className={rock?'on':''} onClick={()=>setRock(!rock)} title="显示或隐藏围岩"><Icon name="layers" size={17}/>围岩</button><button aria-pressed={air} className={air?'on':''} onClick={()=>setAir(!air)}><Icon name="fan" size={17}/>风流</button><button onClick={()=>setCameraReset(x=>x+1)} title="复位视角" aria-label="复位视角"><Icon name="reset" size={17}/></button></div><div className="scene-legend"><span><i className="ore"/>矿体 / 原矿</span><span><i className="void"/>采空区</span><span><i className="fill"/>充填体</span><span><i className="air"/>风流示意</span></div><div className="scene-hint">拖动旋转 · 滚轮缩放 · 点击采场</div></div>
           )}
           {view==='overview' && <MineDrawings state={state} selected={selected} onSelect={chooseStope}/>}
-          <section className="model-console" aria-label="模型作业控制">
+          <BackfillReadout st={st} state={state}/>
+          <section className="model-console" aria-label="模型作业控制" id="mine-commands" tabIndex={-1}>
             <div className="model-console-copy">
               <strong>{selected} · {selectedStatus}</strong>
               {st.job ? <small>{pausedJob ?? (running ? '模拟运行中' : '计时已暂停')} · {st.job.kind==='muck' ? `累计卸至格筛 ${fmt(deliveredToPass(st))} / ${meta.reserve} t` : Math.floor(st.job.progress)+'%'}</small>
@@ -296,7 +306,7 @@ export default function App(){
           </section>
           <LessonChooser id={selected} inLesson={inLesson} point={lessonPoint} onPoint={setLessonPoint}
             panel={lessonPanel} onPanel={setLessonPanel} onStart={()=>startLesson(selected,lessonPoint,lessonPanel)} onHaul={()=>startLesson(selected,'muck',hasPanelChoice(lessonPoint)?lessonPanel:1)} onExit={endLesson}/>
-          <div className="playback"><a className="jump-control" href="#mine-actions">当前作业</a><button className={`play-button ${running?'playing':''}`} onClick={()=>setRunning(!running)}><Icon name={running?'pause':'play'} size={17}/>{running?'暂停计时':'继续计时'}</button><div className="speed"><span>速度</span>{[1,4,12].map(n=><button key={n} aria-pressed={speed===n} className={speed===n?'on':''} onClick={()=>setSpeed(n)}>{n}×</button>)}</div><span className="time-note">压缩教学时间</span>
+          <div className="playback"><button className={`play-button ${running?'playing':''}`} onClick={()=>setRunning(!running)}><Icon name={running?'pause':'play'} size={17}/>{running?'暂停计时':'继续计时'}</button><div className="speed"><span>速度</span>{[1,4,12].map(n=><button key={n} aria-pressed={speed===n} className={speed===n?'on':''} onClick={()=>setSpeed(n)}>{n}×</button>)}</div><span className="time-note">压缩教学时间</span>
             {truckCheckpoint!=='passed' && (truckCheckpoint==='loaded' && !running
               ? <strong className="checkpoint">本轮首车已装满 · 六斗 / 30 t</strong>
               : <label className="checkpoint"><input type="checkbox" checked={capture} onChange={e=>setCapture(e.target.checked)}/>本轮首车满载时定格</label>)}</div>
@@ -326,13 +336,13 @@ export default function App(){
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.3 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.4 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>采场作业指南</h2>
       <h3>从正式矿山开始</h3><p>资源树按中段列出六个采场。选择采场后，在「采场作业现场」的模型下方执行当前工序。「工序近景」观察工作面和充填面，「装载近景」与「溜井卸矿」跟踪车辆交接。暂停计时后仍可切换视角。</p>
       <h3>单独演练某个采场</h3><p>选中任一采场和起始工序，点击「进入工序演练」。可以练习当前正式矿山尚未解锁的采场。点击「载入所选工序」重建演练起点，点击「结束演练并返回」恢复正式会话。</p>
       <h3>跟踪一个完整回采循环</h3><ol>
-        <li>从采准掘进走到切割，观察凿岩台车撤离，以及掘进爆破和切割爆破如何分别改变掌子面和起始空间。</li>
+        <li>采准完成后启动起始井施工。在纵剖中依次观察向下导孔、向上回扩。核对贯通并确认交接，再启动切割，观察窄井扩展成槽。</li>
         <li>在上分段完成本分区生产凿岩，确认模拟撤人和封闭后执行回采爆破，核对原位矿石和崩落矿石。</li>
         <li>通风后检查并放行，操作出矿运输。首辆车六斗装满，沿卸矿支巷转运至格筛。</li>
         <li>本分区矿石运净后继续后续分区，核对原位、崩落及累计转运矿量。</li>

@@ -3,7 +3,7 @@ import {
 } from './engine';
 import type { State, Stope, Action } from './engine';
 
-export type ProductionCheckpoint='prepare'|'cut'|'drill'|'recover'|'ventilate'|'inspect'|'muck'|'fill'|'cure'|'review';
+export type ProductionCheckpoint='prepare'|'raise'|'raiseReview'|'cut'|'drill'|'recover'|'ventilate'|'inspect'|'muck'|'fill'|'cure'|'review';
 const firstId=mine.stopes[0].id;
 const cfg=mine.simulation;
 const inspectionSeconds=Math.ceil(Math.log(100/cfg.inspectionThreshold)/cfg.contaminantDecay);
@@ -24,6 +24,10 @@ function reach(start:State,id:string,checkpoint:ProductionCheckpoint,requestedPa
   let s=start;
   if(checkpoint==='prepare') return s;
   s=tick(apply(s,id,'prepare'),cfg.prepareDuration);
+  if(checkpoint==='raise') return s;
+  s=tick(apply(s,id,'startRaise'),cfg.raiseDuration);
+  if(checkpoint==='raiseReview') return s;
+  s=apply(s,id,'confirmRaise');
   if(checkpoint==='cut') return s;
   s=tick(apply(s,id,'cut'),cfg.cutDuration);
   for(let panel=1;panel<=cfg.panelsPerStope;panel++) {

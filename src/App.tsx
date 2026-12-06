@@ -289,7 +289,7 @@ export default function App(){
               {inLesson && <button type="button" disabled={running} onClick={()=>advanceTime(.25)}>步进 0.25 秒</button>}
               {activeStope && activeStope.id !== selected &&
                 <button onClick={()=>{chooseStope(activeStope.id);setView('showcase');}}>定位作业采场 {activeStope.id}</button>}
-              {st.stage==='drilled' && <label><input type="checkbox" checked={st.cleared}
+              {st.stage==='drilled' && <label><input type="checkbox" checked={st.cleared} disabled={!st.cleared && (!state.systems.fan || state.water >= mine.simulation.waterLimit)}
                 onChange={e=>setState(s=>clearance(s,selected,e.target.checked))}/>确认模拟撤人和警戒</label>}
               {action && !st.job && <button className="model-command" onClick={execute} disabled={Boolean(reason)}>{actionLabels[action]}</button>}
             </div>
@@ -317,7 +317,7 @@ export default function App(){
         <div className="stope-stats"><div><span>原位矿石</span><b>{fmt(st.solid)} <small>t</small></b></div><div><span>待出矿量</span><b>{fmt(st.broken)} <small>t</small></b></div></div>
         <a className="jump-control back-to-mine" href="#mine-viewport">返回矿山视图</a><section className="workflow"><div className="section-heading"><h3>生产循环</h3><span className="muted">{progress.legacyRelease?'旧版整场回采':'第 '+progress.panel+' / '+progress.panels+' 分区'}</span></div><ol>{workflowSteps.map((label,i)=>{const current=workflowIndex[st.stage]===i,done=workflowIndex[st.stage]>i;return <li className={`${current?'current':''} ${done?'finished':''}`} key={label}><span className="step-number">{done?<Icon name="check" size={13}/>:String(i+1).padStart(2,'0')}</span><div><b>{label}</b>{current&&<small>{st.job?pausedJob??(running?'工序进行中':'模拟暂停'):st.stage==='curing'?`养护进度 ${Math.floor(st.cure)}%`:'当前工序'}</small>}</div>{done&&<span className="step-done">完成</span>}{current&&<span className="current-dot"/>}</li>;})}</ol></section>
         <section className="action-panel" id="mine-actions" tabIndex={-1}><div className="section-heading"><h3>{st.stage==='complete'?'循环已完成':'当前作业'}</h3><Icon name="info" size={16}/></div><p>{phaseGuide[st.stage]}</p>
-          {st.stage==='drilled'&&<label className="clearance"><input type="checkbox" checked={st.cleared} onChange={e=>setState(s=>clearance(s,selected,e.target.checked))}/>已完成模拟撤人、警戒与封闭</label>}
+          {st.stage==='drilled'&&<label className="clearance"><input type="checkbox" checked={st.cleared} disabled={!st.cleared && (!state.systems.fan || state.water >= mine.simulation.waterLimit)} onChange={e=>setState(s=>clearance(s,selected,e.target.checked))}/>已完成模拟撤人、警戒与封闭</label>}
           {st.stage==='ventilating'&&<div className="contaminant"><div><span>污染指数（无量纲）</span><b>{st.contaminant.toFixed(1)}</b></div><div className="thin-progress"><i style={{width:`${st.contaminant}%`,background:st.contaminant>10?'var(--amber)':'var(--accent)'}}/></div><small>演示检查条件 ≤ 10，随后手动放行</small></div>}
           {(st.job||st.stage==='curing')&&<div className="job-progress"><div><span>{st.job?pausedJob??(st.job.kind==='muck'&&!st.legacyRelease?'本分区出矿进度':'工序进度'):'养护演示'}</span><b>{Math.floor(st.job?.progress??st.cure)}%</b></div><div className="thin-progress"><i style={{width:`${st.job?.progress??st.cure}%`}}/></div></div>}
           {action&&!st.job&&<><button className="primary-action" onClick={execute} disabled={!!reason}>{actionLabels[action]}</button>{reason&&<p className="block-reason">{reason}</p>}</>}
@@ -326,7 +326,7 @@ export default function App(){
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.2 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.5.3 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>采场作业指南</h2>
       <h3>从正式矿山开始</h3><p>资源树按中段列出六个采场。选择采场后，在「采场作业现场」的模型下方执行当前工序。「工序近景」观察工作面和充填面，「装载近景」与「溜井卸矿」跟踪车辆交接。暂停计时后仍可切换视角。</p>
@@ -340,7 +340,7 @@ export default function App(){
       <h3>模型与工程依据</h3><p>Ⅰ号矿体按两个生产中段及西、中、东三个区段划分六个采场，−120 m 中段用于矿山总体布置。采场几何、三分区回采及工序时长采用教学设定。正式作业沿既定顺序验收各采场，实际回采顺序、岩体稳定性和充填强度仍需工程核验。</p>
       <p><a href="https://www.sec.gov/Archives/edgar/data/1517006/000095010324015266/dp219515_ex9601.htm" target="_blank" rel="noreferrer">Cerro Los Gatos 技术报告 · §13.6.9，图 13.13</a></p>
       <p>离线包的 docs/SECTION_BASIS.md 列出三个矿山案例、所用图号和页码，并记录本项目合并的转运环节与待核验的布置。</p><h3>怎样辨认卸矿溜井</h3><p>采场卸矿采用主运输巷旁的独立卸矿支巷。车尾朝井口倒入，车轮停在实体地坪上。在「卸矿站剖面」可以分辨筛上大块、溜井存矿与井底矿仓。格筛拦住过大的矿块，碎石机从筛侧伸臂破碎，破小的矿石才进入井筒。筛面坡度及硐室尺寸采用教学假设。</p><p><a href="https://dmp.wa.gov.au/Documents/Safety/MSH_G_VerticalOpeningSafetyPracticeUGMines.pdf" target="_blank" rel="noreferrer">西澳地下矿山竖向开口指南 · §6.1，图 1</a></p><h3>工程依据与待核验项</h3><p>爆后气体监测与再进入条件参考 NIOSH 研究；模型保留「通风后检查」的概念，未引用其中数值作为现场标准。</p><p><a href="https://stacks.cdc.gov/view/cdc/227865" target="_blank" rel="noreferrer">NIOSH · Evaluation of Post-blast Re-entry Times Based on Gas Monitoring of Return Air</a></p><p>请指导老师核验：采矿方法适用条件、采场结构与采准关系、回采顺序、充填体强度及养护判据、通风与排水设计。更多记录见项目 docs 文件夹。</p><h3>离线与存档</h3><p>发行版 MineSim.html 可以直接双击打开，不依赖网络或 Node.js。浏览器自动存档可能受文件路径与隐私设置影响，比赛前请导出 JSON 备份。导入会校验工序和矿量一致性。</p></>}</section></div>}
-    {observation && <BlastObservationDialog initial={observation.initial} event={observation.event}
+    {observation && <BlastObservationDialog initial={observation.initial} event={observation.event} state={state} rehearsal={inLesson}
       stope={state.stopes.find(item=>item.id===observation.initial.stopeId)!} onExit={closeObservation}/>}
   </div>;
 }

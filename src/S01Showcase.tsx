@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {State,Stope} from './engine';
-import {breakerSeconds,developmentPhase,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge} from './engine';
+import {breakerSeconds,faceAccessClosed,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge} from './engine';
 import {S01_LAYOUT as L,TIP} from './s01Layout';
 import {createS01Vehicles} from './s01Vehicles';
 import {createContents} from './s01Contents';
@@ -87,7 +87,7 @@ export default function S01Showcase(props:Props){
   const held=useRef(new Set<Walk>());
   const tools=useRef<{reset:()=>void;station:(location:Station)=>void;wake:()=>void}|null>(null);
   const shot=workShot(stope);
-  const phase=developmentPhase(stope),closed=phase!==null&&phase!=='drilling'||stope.stage==='ventilating';
+  const closed=faceAccessClosed(props.state,stope);
   useEffect(()=>{
     const host=mount.current;
     if(!host||failed)return;
@@ -324,8 +324,7 @@ export default function S01Showcase(props:Props){
         shadowDirty=true;
       }
       const st=p.state.stopes.find(s=>s.id===selected)!;
-      const development=developmentPhase(st);
-      const closed=development!==null&&development!=='drilling'||st.stage==='ventilating';
+      const closed=faceAccessClosed(p.state,st);
       if(mode==='inside'&&closed&&(stationRef.current==='drawpoint'||stationRef.current==='bay'))setStation('workface');
       const station=stationRef.current,shot=station==='panels'?'recovery':workShot(st);
       const workView=mode==='inside'&&(station==='workface'||station==='panels');

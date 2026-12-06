@@ -11,7 +11,7 @@ import { LOADER_ROUTE } from './s01Route';
 import {dipOffset, stopeGeology} from './geology';
 import {createVeinEnvelope} from './veinEnvelope';
 import {outlineAt,rubbleGeometry,stopeGeometry} from './mineStopeGeometry';
-import {panelWindow} from './panelLayout';
+import {panelWindow,starterOpeningEnd} from './panelLayout';
 
 type Props={state:State;selected:string;onSelect:(id:string)=>void;view:'overview'|'focus';air:boolean;rock:boolean;reset:number;running?:boolean;speed?:number};
 const palette={ore:0xdba65c,excavated:0x234e60,fill:0x68b7ac,selected:0x9cf8d9};
@@ -183,7 +183,9 @@ export default function MineView(props:Props){
       });
       const drillY = profile.upperLevel;
       const drillCentreZ = s.z+(drillY-s.level)*dipOffset;
-      const slit=new THREE.Mesh(stopeGeometry(s,1,0,panelWindow(1).start),oreMaterial);group.add(slit);
+      const starter=new THREE.Mesh(stopeGeometry(s,1,0,starterOpeningEnd),oreMaterial);
+      const slit=new THREE.Mesh(stopeGeometry(s,1,starterOpeningEnd,panelWindow(1).start),oreMaterial);
+      group.add(starter,slit);
       const point = (x:number,y:number,z:number)=>new THREE.Vector3(s.x+x,y,z);
       const highlight = (color:number)=>new THREE.MeshBasicMaterial({color,depthTest:false,transparent:true,opacity:.96});
       function heading(y:number,entry:number,face:number,color:number) {
@@ -236,7 +238,7 @@ export default function MineView(props:Props){
       tag('上部凿岩巷',point(0,drillY,drillCentreZ+2),new THREE.Vector3(16,14,19),tags);
       tag('出矿点',mouth.position,new THREE.Vector3(22,12,10),tags);
       tag('运输巷',point(-25,s.level,34),new THREE.Vector3(-8,9,24),tags);
-      return {group,edge,contents,panels,slit,id,tags,mouth,upperHeading,lowerHeading,localRoads,contacts,
+      return {group,edge,contents,panels,starter,slit,id,tags,mouth,upperHeading,lowerHeading,localRoads,contacts,
         drillY,drillCentreZ,faceCursor,rig,dust,dustMat,delivery,drawbellOpen:false,lastFraction:1,lastRubble:false,lastReleased:-1,lastLegacy:false};
     });
     const airGroup=new THREE.Group();scene.add(airGroup);
@@ -380,11 +382,13 @@ export default function MineView(props:Props){
             const {start,end}=panelWindow(index+1);
             panel.geometry.dispose();panel.geometry=stopeGeometry(meta,1,start,end,prepared);
           });
-          part.slit.geometry.dispose();part.slit.geometry=stopeGeometry(meta,1,0,panelWindow(1).start,prepared);
+          part.starter.geometry.dispose();part.starter.geometry=stopeGeometry(meta,1,0,starterOpeningEnd,prepared);
+          part.slit.geometry.dispose();part.slit.geometry=stopeGeometry(meta,1,starterOpeningEnd,panelWindow(1).start,prepared);
         }
         part.panels.forEach((panel,index)=>{
           panel.visible=!filled && index>=sequence.released && st.solid>0;
         });
+        part.starter.visible=st.stage==='planned' && !filled;
         part.slit.visible=sequence.slotOpening===0 && !filled;
         const fraction=filled ? (filling ? (st.job?.progress??0)/100 : 1)
           : rubble ? .58*st.broken/meta.reserve : 0;

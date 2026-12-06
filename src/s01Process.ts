@@ -2,7 +2,7 @@ import * as T from 'three';
 import {S01_LAYOUT as L} from './s01Layout';
 import {sequence,sectionAt} from './s01Rock';
 import {batchGalleryFixtures} from './s01RenderBudget';
-import {developmentPhase,developmentPhaseProgress,jobBlocked,productionProgress,type State,type Stope} from './engine';
+import {developmentPhase,developmentPhaseProgress,developmentRecovery,jobBlocked,productionProgress,type State,type Stope} from './engine';
 import {createFaceCarrier,kit} from './productionEquipment';
 import {faceHeight,faceZ,headingSurfaceZ,panelBounds} from './productionBody';
 import {stopeGeology} from './geology';
@@ -27,7 +27,10 @@ export function workCaption(st:Stope,shot:WorkShot){
     if(phase==='drilling')return label+'作业 · 作业台车凿岩';
     if(phase==='withdrawn')return '设备已撤离 · 远程观察';
     if(phase==='blast')return label+'爆破 · 远程观察';
-    return '爆后通风检查 · 远程观察';
+    const handoff=developmentRecovery(st);
+    if(handoff==='handover')return '工况复核通过 · 清渣交接';
+    if(handoff==='inspection')return '通风与水位复核 · 远程观察';
+    return '爆后通风 · 远程观察';
   }
   return {heading:'采准掌子面',headingRemote:'采准工作面',slotRig:'切割作业位置',slot:'切割空间 · 纵剖',
     rig:'上分段回采凿岩',recovery:st.stage==='ventilating'?'回采爆破后 · 纵剖':'回采单元 · 纵剖',

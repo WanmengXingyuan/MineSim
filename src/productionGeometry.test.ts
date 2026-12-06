@@ -46,6 +46,27 @@ it('advances the real heading, opens only the starter slot and exposes one produ
   expect(focus.eye[2]).toBeGreaterThan(30);
 });
 
+it('keeps a narrow starting void separate from the slot and the production reserve at all six stopes',()=>{
+  for(const spec of mine.stopes){
+    const cutaway=createContents(new T.Texture(),'longitudinal',stopeGeology(spec.id));
+    const starter=cutaway.group.getObjectByName('起始空区内原岩')!;
+    const slot=cutaway.group.getObjectByName('切割空间内原岩')!;
+    const panel=cutaway.group.getObjectByName('第1回采单元')!;
+    const base=initialState().stopes.find(st=>st.id===spec.id)!;
+    cutaway.update(base);
+    expect([starter.visible,slot.visible,panel.visible]).toEqual([true,true,true]);
+    const sample=createProductionLesson(spec.id,'cut');
+    const step=(state:typeof sample)=>state.stopes.find(st=>st.id===spec.id)!;
+    cutaway.update(step(sample));
+    expect([starter.visible,slot.visible,panel.visible]).toEqual([false,true,true]);
+    const after=step(tick(act(sample,spec.id,'cut'),mine.simulation.cutDuration));
+    cutaway.update(after);
+    expect([starter.visible,slot.visible,panel.visible]).toEqual([false,false,true]);
+    expect(after.solid).toBe(base.solid);
+    expect(after.broken).toBe(0);
+  }
+});
+
 it('holds the heading and starter until each event, restoring airborne fragments only at the matching phase',()=>{
   const time=mine.simulation,id='S-01';
   for(const action of ['prepare','cut'] as const){

@@ -1,0 +1,10 @@
+.blast-structure-plot, .blast-structure-scroll { position:absolute; inset:0; background:#1d2a2b; }
+.blast-structure-plot { container-type:inline-size; }
+.blast-structure-scroll { overflow:auto; overscroll-behavior:contain; }
+.blast-structure-sheet { position:relative; width:100%; height:100%; overflow:hidden; }
+.blast-structure-plot .structure-zoom { display:none; }
+@container (max-width: 600px) {
+  .blast-structure-plot .structure-zoom { display:block; position:absolute; right:5px; bottom:5px; font-size:11px; min-height:24px; padding:2px 7px; }
+  .blast-structure-sheet.magnified { width:max(100%,700px); height:max(100%,324px); }
+  .blast-structure-sheet:not(.magnified) .structure-labels text { font-size:18px; }
+}

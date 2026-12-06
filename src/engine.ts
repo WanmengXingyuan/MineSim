@@ -48,7 +48,7 @@ export type Stope=State['stopes'][number];
 const cfg=mine.simulation;
 const panelSize=(st:Stope)=>(st.solid+st.broken+st.removed)/cfg.panelsPerStope;
 // Cue positions on the teaching playback bar, shared by simulation and rendering.
-const developmentCues={withdrawal:40,blast:60,clearance:74};
+const developmentCues={withdrawal:40,blast:60,clearance:74,check:84,resume:90};
 type DevelopmentPhase='drilling'|'withdrawn'|'blast'|'clearance';
 const developmentIntervals:Record<DevelopmentPhase,readonly [number,number]>={
   drilling:[0,developmentCues.withdrawal],withdrawn:[developmentCues.withdrawal,developmentCues.blast],
@@ -68,6 +68,19 @@ export function developmentPhaseProgress(st:Stope):number {
   if(!phase || !st.job) return 0;
   const [start,end]=developmentIntervals[phase];
   return Math.max(0,Math.min(1,(st.job.progress-start)/(end-start)));
+}
+
+export function developmentRecovery(st:Stope):'ventilation'|'inspection'|'handover'|null {
+  if(developmentPhase(st)!=='clearance' || !st.job) return null;
+  if(st.job.progress+1e-8 < developmentCues.check) return 'ventilation';
+  return st.inspected ? 'handover' : 'inspection';
+}
+
+export function faceAccessClosed(s:State,st:Stope):boolean {
+  if(!s.systems.fan || s.water>=cfg.waterLimit)return true;
+  if(st.stage==='ventilating' || (st.stage==='drilled' && st.cleared))return true;
+  const phase=developmentPhase(st);
+  return phase!==null && phase!=='drilling' && developmentRecovery(st)!=='handover';
 }
 
 /** Production geometry follows the actual phase and its material balance. */
@@ -134,7 +147,15 @@ export function act(state:State,id:string,action:Action):State {
   if(action!=='blast') log(s,`${id} · ${actionLabels[action]}${action==='inspect'?'：模拟气体与作业区检查通过':''}`);
   return s;
 }
-export function clearance(state:State,id:string,value:boolean):State {const s=structuredClone(state);const st=s.stopes.find(x=>x.id===id);if(st?.stage==='drilled')st.cleared=value;return s;}
+export function clearance(state:State,id:string,value:boolean):State {
+  const st=state.stopes.find(x=>x.id===id);
+  if(st?.stage!=='drilled'||st.cleared===value) return state;
+  if(value && (!state.systems.fan || state.water>=cfg.waterLimit)) return state;
+  const s=structuredClone(state);
+  s.stopes.find(x=>x.id===id)!.cleared=value;
+  log(s,id+(value?' · 模拟撤离、警戒与封闭已确认。':' · 模拟撤离警戒确认已撤销。'));
+  return s;
+}
 export function toggleSystem(state:State,key:keyof State['systems']):State {
   const s=structuredClone(state);s.systems[key]=!s.systems[key];
   log(s,`${{fan:'主通风机',pump:'排水泵',hoist:'提升系统'}[key]}${s.systems[key]?'已启动':'已关闭'}`);
@@ -382,11 +403,24 @@ export function tick(state:State,dt:number):State {
       const duration={prepare:cfg.prepareDuration,cut:cfg.cutDuration,drill:cfg.drillDuration,fill:cfg.fillDuration}[st.job.kind];
       const before=st.job.progress+1e-8;
       st.job.progress=Math.min(100,st.job.progress+100/duration*d);
-      if((st.job.kind==='prepare' || st.job.kind==='cut') && before<developmentCues.blast &&
-          st.job.progress+1e-8>=developmentCues.blast) {
-        log(s,st.id+(st.job.kind==='prepare'?' · 掘进爆破，采准工作面推进。':' · 切割爆破，起始切割空间形成。'));
+      if(st.job.kind==='prepare'||st.job.kind==='cut') {
+        const now=st.job.progress+1e-8;
+        if(before<developmentCues.withdrawal && now>=developmentCues.withdrawal)
+          log(s,st.id+' · 凿岩结束，设备撤离，作业区封闭。');
+        if(before<developmentCues.blast && now>=developmentCues.blast) {
+          st.inspected=false;
+          log(s,st.id+(st.job.kind==='prepare'?' · 掘进爆破，采准工作面推进。':' · 切割爆破，窄起始空区扩展成槽。'));
+        }
+        if(before<developmentCues.clearance && now>=developmentCues.clearance)
+          log(s,st.id+' · 爆后通风，作业区继续封闭。');
+        // Development is one supervised teaching job. Its cleanup handoff is
+        // evaluated only after jobBlocked has admitted ventilation and pumping conditions.
+        if(now>=developmentCues.resume && !st.inspected) {
+          st.inspected=true;
+          log(s,st.id+' · 模拟通风、水位工况复核通过，转入清渣交接。');
+        }
       }
-      if(st.job.progress>=100-1e-8){const kind=st.job.kind;st.job=null;st.stage=({prepare:'prepared',cut:'cut',drill:'drilled',fill:'curing'} as const)[kind];log(s,`${st.id} · ${{prepare:'采准完成，作业巷道贯通',cut:'切割空间形成，第一分区具备回采条件',drill:'本分区凿岩完成',fill:'充填完成，进入养护演示'}[kind]}`);}
+      if(st.job.progress>=100-1e-8){const kind=st.job.kind;st.job=null;if(kind==='prepare'||kind==='cut')st.inspected=false;st.stage=({prepare:'prepared',cut:'cut',drill:'drilled',fill:'curing'} as const)[kind];log(s,`${st.id} · ${{prepare:'采准完成，作业巷道贯通',cut:'切割空间形成，第一分区具备回采条件',drill:'本分区凿岩完成',fill:'充填完成，进入养护演示'}[kind]}`);}
     }
     advanceBreaker(s,d);
   }return s;

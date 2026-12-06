@@ -2,6 +2,12 @@ import './blastFieldReferences.css'
 
 const sources = [
   {
+    title: 'Tempi T1 隧道 · 掌子面测量',
+    credit: 'Sensors，2012，图 7–10',
+    url: 'https://www.mdpi.com/1424-8220/12/8/11249',
+    observation: '照片和激光点云记录了开挖后的掌子面。沿孔迹量得孔深，沿巷道比较前后掌子面才得到进尺。本作以此说明两种观察方向，图示孔迹采用模型相对长度。',
+  },
+  {
     title: 'Grasberg 地下矿 · 现场录像',
     credit: 'PT Freeport Indonesia，2019',
     url: 'https://ebk.ptfi.co.id/highlight-news/witness-the-first-drawbell-blast-at-ptfi-s-grasberg-block-cave',

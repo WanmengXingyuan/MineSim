@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { sequence } from './s01Rock';
 import { onReplayTextureReady, replayTextures } from './blastReplayTexture';
-import { cellPose, dustEnvelope, eased, faceDepth, pileGrowth, pileSurface } from './blastReplayModel';
+import { cellPose, dustEnvelope, eased, faceDepth, headingAdvance, pileGrowth, pileSurface } from './blastReplayModel';
 import type { ReplayCell, ReplaySection, SectionPoint } from './blastReplayModel';
 
 type V = [number, number, number];
@@ -369,6 +369,30 @@ function freeScene(scene:T.Scene) {
   geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());
 }
 
+function headingRelief(s:ReplaySection,mat:T.Material) {
+  const g=new T.PlaneGeometry(s.width+.36,s.height+.35,38,30);
+  const pos=g.getAttribute('position'),uv=g.getAttribute('uv');
+  const mid=[],end=[],colors=[];
+  for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i),y=pos.getY(i)+s.height*.51;
+    const front=faceDepth(x,y,s.seed)-.16;
+    const local=1-eased(.10,1,Math.abs((x+.18)/(s.width*.40)));
+    const recess=headingAdvance(1-y/s.height,.40)*local;
+    const back=s.back+.16*irregular(x,y,s.back,s.seed);
+    pos.setXYZ(i,x,y,front);
+    mid.push(x,y,front+(back-front)*recess);end.push(x,y,back);
+    uv.setXY(i,x*.431,y*.431);
+    const shade=panelRock(s,x,y,true).multiplyScalar(.91);colors.push(shade.r,shade.g,shade.b);
+  }
+  g.computeVertexNormals();g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  g.morphAttributes.position=[mid,end].map(values=>new T.Float32BufferAttribute(values,3));
+  g.morphAttributes.normal=g.morphAttributes.position.map(points=>{
+    const shape=new T.BufferGeometry();shape.setIndex(g.index);shape.setAttribute('position',points);
+    shape.computeVertexNormals();const n=shape.getAttribute('normal').clone();shape.dispose();return n;
+  });
+  return new T.Mesh(g,mat);
+}
+
 export function buildReplayStage(canvas:HTMLCanvasElement,s:ReplaySection,view:'section'|'camera'='section') {
   if(view==='camera')return fixedGallery(canvas,s);
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:false,powerPreference:'low-power'});
@@ -381,7 +405,9 @@ export function buildReplayStage(canvas:HTMLCanvasElement,s:ReplaySection,view:'
   const mat=material();
   const road=material('road');
   scene.add(new T.Mesh(surround(s),[mat,road]));
-  const oldRib=s.kind==='production'?new T.Group():null;
+  const relief=heading?headingRelief(s,mat):null;
+  if(relief)scene.add(relief);
+  const oldRib=s.previousOpeningWidth>0?new T.Group():null;
   if(oldRib){
     const left=s.outline[0][0],data=triangles();
     surface(data,8,21,(u,v)=>{
@@ -454,6 +480,12 @@ export function buildReplayStage(canvas:HTMLCanvasElement,s:ReplaySection,view:'
   let progress=0,w=1,h=1;
   function draw(p=progress){
     progress=p;
+    if(relief?.morphTargetInfluences){
+      const broad=eased(.405,.73,p);
+      relief.visible=p>=.23;
+      relief.morphTargetInfluences[0]=eased(.24,.40,p)*(1-broad);
+      relief.morphTargetInfluences[1]=broad;
+    }
     boundary.visible=p>=.72;boundaryMaterial.opacity=.84*eased(.72,.79,p);
     const growth=pileGrowth(p);
     if(oldRib){

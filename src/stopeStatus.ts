@@ -1,4 +1,4 @@
-import { developmentPhase, mine, stageLabels, type Job, type State, type Stope } from './engine';
+import { developmentPhase, developmentRecovery, mine, stageLabels, type Job, type State, type Stope } from './engine';
 
 const jobLabels: Record<Job, string> = {
   prepare: '采准掘进', cut: '切割施工', drill: '生产凿岩', muck: '出矿运输', fill: '胶结充填',
@@ -7,8 +7,13 @@ const jobLabels: Record<Job, string> = {
 export function stopeStatus(state:State, st:Stope):string {
   const phase=developmentPhase(st);
   if(phase){
+    if(phase==='clearance'){
+      const recovery=developmentRecovery(st);
+      if(recovery==='inspection')return '通风与水位复核';
+      return recovery==='handover'?'清渣交接':'爆后通风';
+    }
     const work=st.job!.kind==='prepare'?'掘进':'切割';
-    return {drilling:work+'凿岩',withdrawn:work+'撤离封闭',blast:work+'爆破',clearance:'爆后通风清渣'}[phase];
+    return {drilling:work+'凿岩',withdrawn:work+'撤离封闭',blast:work+'爆破'}[phase];
   }
   if (st.job) return jobLabels[st.job.kind];
   const prerequisite=mine.stopes.find(meta=>meta.id===st.id)?.prerequisite;

@@ -1,5 +1,6 @@
 import { stopeGeology } from './geology';
 import { sequence } from './s01Rock';
+import { panelBounds, starterOpeningEnd } from './panelLayout';
 
 export type ReplayKind = 'heading' | 'slot' | 'production';
 export type SectionPoint = [number, number];
@@ -42,6 +43,17 @@ export function eased(from: number, to: number, n: number) {
   return t * t * (3 - 2 * t);
 }
 
+// A display-space recess in the heading. It evolves from a local indentation
+// into a complete profile. Its coordinates do not represent a blast design.
+export function headingAdvance(profile:number, progress:number) {
+  const local=unit(1-Math.abs(profile-.53)/.365);
+  const irregular=local*(.88+.12*Math.sin(profile*13.4+.2));
+  const recess=eased(.24,.40,progress)*irregular*.82;
+  const broad=eased(.405,.73,progress);
+  return recess+( .94+.035*Math.sin(profile*8.4)+.018*Math.sin(profile*20)-recess)*broad;
+}
+export const slotGuideFraction=starterOpeningEnd/((panelBounds[1]+1)*.5);
+
 function clipped(poly: SectionPoint[], dx: number, dy: number, halfway: number) {
   const next: SectionPoint[] = [];
   for (let i = 0; i < poly.length; i++) {
@@ -70,11 +82,12 @@ export function makeReplaySection(kind: ReplayKind, stopeId: string, panel: numb
   const height = heading ? 5.05 : 8.0;
   const centerX = heading ? 0 : kind === 'slot' ? -.58 : -.10;
   const half = width / 2;
+  const guideWidth=kind==='slot'?width*slotGuideFraction:0;
   const outline: SectionPoint[] = heading
     ? [[-half, .07], [half, .07], [half, 2.84], [half * .88, 3.82], [half * .59, 4.70],
        [half * .20, height], [-half * .27, height * .98], [-half * .74, 4.34], [-half, 3.05]]
-    : [[centerX - half - .37, .09], [centerX + half - .43, .09], [centerX + half + .46, height - .12],
-       [centerX - half + .43, height]];
+    : [[centerX - half - .37+guideWidth, .09], [centerX + half - .43, .09], [centerX + half + .46, height - .12],
+       [centerX - half + .43+guideWidth, height]];
   const rows = heading ? 8 : 11, cols = kind === 'slot' ? 4 : 8;
   const sites: SectionPoint[] = [];
   for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
@@ -88,7 +101,7 @@ export function makeReplaySection(kind: ReplayKind, stopeId: string, panel: numb
   const heapHeight = heading ? 1.52 : kind === 'slot' ? 1.64 : 2.32;
   const section: ReplaySection = { kind, seed, outline, width, height, centerX, panel, heapWidth, heapDepth,
     heapHeight, back: heading ? -3.85 : -3.20, oreColor: profile.oreColor, wallColor: profile.wallColor,
-    previousOpeningWidth:kind==='production'?Math.min(5.3,1.5+Math.max(0,panel-1)*1.55):0,cells:[] };
+    previousOpeningWidth:kind==='production'?Math.min(5.3,1.5+Math.max(0,panel-1)*1.55):guideWidth,cells:[] };
   for (let i = 0; i < sites.length; i++) {
     const a = sites[i];
     let polygon = outline;
@@ -103,9 +116,11 @@ export function makeReplaySection(kind: ReplayKind, stopeId: string, panel: numb
     const ux = ((x - centerX) / half) * .72 + (random() - .5) * .47;
     const uz = Math.min(.96, .14 + (1 - y / height) * .63 + random() * .29);
     const landingX = centerX + ux * heapWidth, landingZ = Math.sqrt(Math.max(.04, 1 - ux * ux)) * uz * heapDepth + .36;
+    const appearance=heading? .205*unit(Math.hypot((x+.18)/(half*.91),(y/height-.48)/.44))**1.4
+      :kind==='slot'? .12*unit((x-outline[0][0])/(width-guideWidth)):0;
     section.cells.push({ polygon, x, y, z: faceDepth(x, y, seed), landingX, landingZ,
       rotation: [-(.66 + random() * 1.24), (random() - .5) * 1.68, (random() - .5) * 1.45],
-      onset: .235 + random() * .067, duration: .26 + .09 * (y / height) + .11 * random(), tint: random() });
+      onset: .235 + appearance + random() * .037, duration: .24 + .06*(y/height) + .08*random(), tint: random() });
   }
   return section;
 }

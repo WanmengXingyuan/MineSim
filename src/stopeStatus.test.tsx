@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { act, initialState, mine, tick } from './engine';
+import { act, initialState, mine, tick, toggleSystem, type State } from './engine';
 import { createProductionLesson } from './lesson';
 import MineDrawings from './MineDrawings';
 import S01Atlas from './S01Atlas';
@@ -34,4 +34,19 @@ it('labels a partially filled stope consistently across underground views and dr
     expect(markup).toContain('胶结充填');
     expect(markup).not.toContain('待充填');
   }
+});
+
+it('opens the two walk-in cameras only after development cleanup has been cleared',()=>{
+  const id='S-01';
+  function gates(state:State) {
+    const html=renderToStaticMarkup(<S01Showcase state={state} selected={id} cameraMode="inside" reset={0}
+      running={false} speed={1} rehearsal passRequest={0} economy/>);
+    return [...html.matchAll(/<button\b([^>]*)>(出矿点|装车湾)<\/button>/g)].map(match=>match[1].includes('disabled'));
+  }
+  const inProgress=act(initialState(),id,'prepare');
+  const inspection=tick(inProgress,mine.simulation.prepareDuration*.86);
+  const cleanup=tick(inspection,mine.simulation.prepareDuration*.07);
+  expect(gates(inspection)).toEqual([true,true]);
+  expect(gates(cleanup)).toEqual([false,false]);
+  expect(gates(toggleSystem(cleanup,'fan'))).toEqual([true,true]);
 });

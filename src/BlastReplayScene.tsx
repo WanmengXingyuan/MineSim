@@ -1,9 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { buildReplayStage } from './blastReplayStage';
+import BlastStructureScene from './BlastStructureScene';
 import { cellPose, dustEnvelope, eased, makeReplaySection, pileGrowth, unit } from './blastReplayModel';
 import type { ReplayKind, ReplaySection, SectionPoint } from './blastReplayModel';
 
-export interface BlastReplaySceneProps { kind: ReplayKind; stopeId: string; panel: number; progress: number; view?:'section'|'camera' }
+export interface BlastReplaySceneProps {
+  kind: ReplayKind; stopeId: string; panel: number; progress: number;
+  view?:'section'|'camera'|'structure'; showTrace?:boolean; traceProgress?:number;
+  courseStage?:'hole'|'withdrawn'|'release'|'ventilation'|'inspection'|'handover';
+}
 const shotNames = { heading:'巷道掌子面', slot:'切割槽', production:'回采分区' };
 
 function ReplaySectionFallback({section:s,progress:p}:{section:ReplaySection;progress:number}) {
@@ -36,7 +41,7 @@ function ReplaySectionFallback({section:s,progress:p}:{section:ReplaySection;pro
     </g>}
     <polygon points={path(perimeter)} fill={'url(#'+id+'b)'}/>
     <polygon points={path(border)} fill={'url(#'+id+'r)'}/>
-    {s.outline.map((a,i)=><polygon key={i} points={side(a,s.outline[(i+1)%s.outline.length])} fill={i%2?'#4c4d49':'#5e5b52'} opacity={s.kind==='production'&&i===3?.7*(1-eased(.24,.55,p)):.7}/>)}
+    {s.outline.map((a,i)=><polygon key={i} points={side(a,s.outline[(i+1)%s.outline.length])} fill={i%2?'#4c4d49':'#5e5b52'} opacity={s.previousOpeningWidth>0&&i===3?.7*(1-eased(.24,.55,p)):.7}/>)}
     {growth>0&&<path d={'M '+project(s.centerX-s.heapWidth,0).join(' ')+' Q '+project(s.centerX-.5,s.heapHeight*growth*1.65).join(' ')+' '+project(s.centerX+s.heapWidth,.02).join(' ')+' Q '+project(s.centerX,.01,s.heapDepth*1.55).join(' ')+' '+project(s.centerX-s.heapWidth,0).join(' ')+' Z'} fill="#777065"/>}
     {s.cells.map((cell,i)=>{
       const pose=cellPose(s,cell,p),a=pose.rotation[2],shrink=1-.17*Math.abs(pose.rotation[0]),corners=cell.polygon.map(([x,y])=>{
@@ -76,11 +81,11 @@ function GalleryFallback({progress:p}:{progress:number}){
   </svg>;
 }
 
-export default function BlastReplayScene({kind,stopeId,panel,progress,view='section'}:BlastReplaySceneProps) {
+function CloseView({section,progress,view}:{section:ReplaySection;progress:number;view:'section'|'camera'}) {
+  const kind=section.kind;
   const canvasRef=useRef<HTMLCanvasElement>(null), hostRef=useRef<HTMLDivElement>(null);
   const stageRef=useRef<ReturnType<typeof buildReplayStage>|null>(null), progressRef=useRef(0);
   const [fallback,setFallback]=useState(false), [restore,setRestore]=useState(0);
-  const section=useMemo(()=>makeReplaySection(kind,stopeId,panel),[kind,stopeId,panel]);
   progressRef.current=unit(Number.isFinite(progress)?progress:0);
   useEffect(()=>{
     const canvas=canvasRef.current, host=hostRef.current;
@@ -108,4 +113,10 @@ export default function BlastReplayScene({kind,stopeId,panel,progress,view='sect
       style={{display:fallback?'none':'block',width:'100%',height:'100%'}}/>
     {fallback&&(view==='camera'?<GalleryFallback progress={progressRef.current}/>:<ReplaySectionFallback section={section} progress={progressRef.current}/>)}
   </div>;
+}
+
+export default function BlastReplayScene({kind,stopeId,panel,progress,view='section',showTrace=true,traceProgress=1}:BlastReplaySceneProps) {
+  const section=useMemo(()=>makeReplaySection(kind,stopeId,panel),[kind,stopeId,panel]);
+  if(view==='structure')return <BlastStructureScene section={section} progress={progress} showTrace={showTrace} traceProgress={traceProgress}/>;
+  return <CloseView section={section} progress={progress} view={view}/>;
 }

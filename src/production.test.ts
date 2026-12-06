@@ -36,7 +36,8 @@ it.each(['prepare','cut'] as const)('opens the rock only at the %s blast and log
   expect(developmentPhaseProgress(current())).toBeCloseTo(.5);
   s=tick(s,duration*.12);
   expect(developmentPhase(current())).toBe('clearance');
-  expect(stopeStatus(s,current())).toBe('爆后通风清渣');
+  expect(stopeStatus(s,current())).toBe('爆后通风');
+  expect(current().inspected).toBe(false);
   s=tick(parseSave(s),duration);
   expect(events()).toBe(1);
   expect(current().solid).toBe(600);

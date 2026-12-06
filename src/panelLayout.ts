@@ -1,6 +1,9 @@
 /** Strike coordinate across the stope. The first interval is the starter slot. */
 export const panelBounds=[-1,-.72,-.1467,.4267,1] as const;
 export const MIDDLE_PANEL=2;
+// Normalized strike position separating the existing starter opening from
+// the surrounding slot rock. It is part of development, outside panel reserves.
+export const starterOpeningEnd = (panelBounds[1] + 1) / 2 * .30;
 
 /** Boundaries in the left-to-right coordinate used by the mine overview and sections. */
 export function panelWindow(panel:number) {

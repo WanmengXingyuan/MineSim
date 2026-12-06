@@ -1,4 +1,4 @@
-import {drawbellRoof,panelWindow,stockpileProfile,MIDDLE_PANEL} from './panelLayout';
+import {drawbellRoof,panelWindow,starterOpeningEnd,stockpileProfile,MIDDLE_PANEL} from './panelLayout';
 import { stopeStatus } from './stopeStatus';
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -169,6 +169,11 @@ function ProductionSection({st}:{st:Stope}) {
   const left=57,right=455,top=65,floor=239,width=right-left;
   const slotEdge=left+panelWindow(1).start*width, panelWidth=(right-slotEdge)/p.panels;
   const openEdge=slotEdge+panelWidth*p.released;
+  const starterEdge=left+starterOpeningEnd*width;
+  const starterReady=st.stage!=='planned';
+  const faceEdge=p.released>0?openEdge:p.slotOpening>0?slotEdge:starterEdge;
+  const trace=st.job?.kind==='drill'||st.stage==='drilled' ? p.drill : 0;
+  const collarX=slotEdge+(p.panel-.5)*panelWidth;
   const cavity=`M${left+13} ${top+8} Q92 61 135 67 T238 63 Q308 55 375 64 L${right-12} ${top+3} L${right} 118 L${right-4} 174 L${right-16} 217 L${right-27} ${floor} L${left+12} ${floor} Q44 217 53 164 T${left+13} ${top+8}Z`;
   const mineral='#'+geo.oreColor.toString(16).padStart(6,'0');
   const pile=stockpileProfile(p.released,st.broken,st.solid+st.broken+st.removed,p.legacyRelease);
@@ -199,19 +204,25 @@ function ProductionSection({st}:{st:Stope}) {
         <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={`url(#${id}-ore)`}/>
         <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={mineral} opacity=".12"/>
         {p.headingOpening>0 && <path d={footprint(0,1,drawbellRoof)} fill="#102027"/>}
+        {starterReady && !p.slotOpening && <rect x={left-8} y={top-12} width={starterEdge-left+8} height={floor-top+20} fill="#102027"/>}
         {p.slotOpening>0 && <rect x={left-8} y={floor-(floor-top+12)*p.slotOpening} width={slotEdge-left+8} height={floor-top+16} fill="#102027"/>}
         {p.released>0 && <rect x={slotEdge-.5} y={top-12} width={openEdge-slotEdge+1} height={floor-top+18} fill="#102027"/>}
         {Array.from({length:p.panels-1},(_,i)=>slotEdge+(i+1)*panelWidth).map(x=><line key={x} x1={x} y1={top} x2={x} y2={floor} stroke="#b8a077" strokeDasharray="5 6" opacity=".8"/>)}
-        {p.slotOpening>0 && <path d={`M${slotEdge} ${floor}V${floor-(floor-top)*p.slotOpening}`} stroke="#b3c4b8" strokeWidth="1.5"/>}
+        {starterReady && p.released<p.panels && <path d={`M${faceEdge} ${floor}V${top-8}`} stroke="#99dbcc" strokeWidth="2"/>}
+        {trace>0 && <g aria-label="本区孔迹剖面投影">
+          <path d={`M${collarX} ${top+7}v${(floor-top)*.65*trace}`} stroke="#efb767" strokeWidth="2.5"/>
+          <circle cx={collarX} cy={top+7+(floor-top)*.65*trace} r="3" fill="#efb767"/>
+        </g>}
         {st.broken>0&&<path d={footprint(pile.low,pile.high,pile.height)} fill={`url(#${id}-broken)`}/>}
         {p.fill>0&&<rect x={left-8} y={floor-(floor-top+15)*p.fill} width={width+16} height={floor-top+19} fill={`url(#${id}-fill)`}/>}
       </g>
       {track(top-7)}{track(floor+6)}
       <Note x={465} y={62} title={geo.upperLevel+' m'} leader="M452 58h9"/>
       <Note x={465} y={251} title={geo.level+' m'} leader="M452 245h9"/>
-      <Stamp x={18} y={48} text="拱口为穿脉巷投影"/>
-      {[0,1,2].map(i=><g key={i}>
-        <path d={`M${slotEdge+i*panelWidth+6} 266v4h${panelWidth-12}v-4`} stroke={i<p.released?'#89af9e':'#827556'} fill="none"/>
+      <Stamp x={18} y={48} text={trace>0?'金线为孔迹，圆点为孔底':'拱口为穿脉巷投影'}/>
+      {starterReady && p.released<p.panels && <Stamp x={542} y={48} side="end" text={p.slotOpening?'青线为当前自由面':'青线为起始空区岩壁'}/>}
+      {Array.from({length:p.legacyRelease?1:p.panels},(_,i)=><g key={i}>
+        <path d={`M${slotEdge+i*panelWidth+6} 266v4h${(p.legacyRelease?right-slotEdge:panelWidth)-12}v-4`} stroke={i<p.released?'#89af9e':'#827556'} fill="none"/>
         {!p.legacyRelease&&<text x={slotEdge+(i+.5)*panelWidth} y={292} textAnchor="middle" className="s01a-small">{'分区 '+(i+1)}</text>}
       </g>)}
       {p.legacyRelease&&<text x={(slotEdge+right)/2} y={292} textAnchor="middle" className="s01a-small">旧版整场回采</text>}
@@ -312,6 +323,6 @@ export default function S01Atlas({state,selected='S-01'}:{state:State;selected?:
       </>}
       {plate==='tip'&&<figure><figcaption>卸矿支巷纵剖 · 碎石机{breakerStatus(state)}</figcaption><TipSection state={state} st={st}/></figure>}
     </div>
-    <p className="s01a-foot">{plate==='work'?'切割区位于走向一端。棕色斜纹为原位矿石，深色区域为已形成的空间，底部碎块等待运出，绿色区域为充填体。':plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过中间分区的出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
+    <p className="s01a-foot">{plate==='work'?'切割端位于左侧。窄起始空区在采准交接时形成，切割后槽壁向相邻区开放。深色为空区，棕色斜纹为原岩，底部碎矿等待装运。':plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过中间分区的出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
   </section>;
 }

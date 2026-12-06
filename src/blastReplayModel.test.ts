@@ -33,7 +33,8 @@ describe('remote rock-mass outcome replay',()=>{
     expect(makeReplaySection('production','S-01',2).cells).not.toEqual(prod.cells);
     const prior=[1,2,3].map(p=>makeReplaySection('production','S-01',p).previousOpeningWidth);
     expect(prior[0]).toBeGreaterThan(0);expect(prior[1]).toBeGreaterThan(prior[0]);expect(prior[2]).toBeGreaterThan(prior[1]);
-    expect(slot.previousOpeningWidth).toBe(0);
+    expect(slot.previousOpeningWidth).toBeGreaterThan(0);
+    expect(slot.previousOpeningWidth).toBeLessThan(slot.width*.5);
     expect(makeReplaySection('production','S-02',1).cells).not.toEqual(prod.cells);
     const first=prod.cells.map(c=>cellPose(prod,c,.53));
     prod.cells.forEach(c=>cellPose(prod,c,1));

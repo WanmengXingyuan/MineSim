@@ -47,7 +47,7 @@ function featureDescription(feature: Feature, st: Stope, level: number) {
       return '上部穿脉巷道连至矿体内的凿岩作业位置。上部和下部通道分别承担作业与出矿功能。';
     case 'cut': {
       const p=productionProgress(st);
-      if(!p.slotOpening) return '切割区位于本切面之外。切割凿岩时矿岩保持原位，切割爆破发生后可在走向纵剖看到切割空间。';
+      if(!p.slotOpening) return st.stage==='planned'?'切割端位于本切面之外。项目在采准交接时将窄起始空区作为切割的前置条件。':'沿走向的起始端已有一处窄空区。切割事件将它扩成槽，暴露相邻回采分区的岩面。可在「回采纵剖」核对。';
       return `切割空间已贯通。沿走向已回采 ${p.released} / ${p.panels} 个单元。本切面穿过第二区。`;
     }
     case 'drawpoint':

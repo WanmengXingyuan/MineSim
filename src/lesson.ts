@@ -20,3 +20,17 @@ export function createMuckingLesson(): State {
   simulation = tick(simulation, inspectionTime);
   return parseSave(apply(simulation, 'inspect'));
 }
+
+export function firstTruckLoaded(state: State): boolean {
+  const st = state.stopes[0];
+  return st.removed === mine.simulation.truckCapacity && st.truck.position === 0
+    && st.truck.cargo === mine.simulation.truckCapacity;
+}
+
+export function advanceLessonClock(state: State, seconds: number): State {
+  let next = state;
+  for (let left = seconds; left > 0 && !firstTruckLoaded(next); left -= .25) {
+    next = tick(next, Math.min(.25,left));
+  }
+  return next;
+}

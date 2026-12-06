@@ -38,4 +38,24 @@
 .model-console-actions .model-command:hover:not(:disabled) {background:#aaeacf}
 .model-console-actions .model-command:disabled {background:#354941;color:#c1d2ca}
 .model-console-actions label {font-size:12px;color:#b9d4c9}
+.exhibit-tools,.exhibit-tabs,.exhibit-window {display:flex;align-items:center}
+.exhibit-tools {justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);background:#17262b;padding:8px 12px}
+.exhibit-tabs,.exhibit-window {gap:4px}
+.exhibit-tools button {display:inline-flex;align-items:center;justify-content:center;min-height:31px;padding:4px 9px;font-size:13px;color:#c1cfcc;border:1px solid transparent;border-radius:4px}
+.exhibit-tools button[aria-pressed="true"] {background:#355049;color:#e6f7ef;border-color:#517368}
+.exhibit-window button {border-color:#415456}
+.exhibit-frame {width:100%;height:clamp(360px,48vh,600px)}
+.handoff-strip {display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid #42534e;border-bottom:1px solid var(--line);background:#1e3131}
+.handoff-strip>div {padding:9px 14px}
+.handoff-strip>div+div {border-left:1px solid #3b504b}
+.handoff-strip span,.handoff-strip b {display:block;font-variant-numeric:tabular-nums}
+.handoff-strip span,.handoff-strip small {color:#b1c7bf;font-weight:normal;font-size:12px}
+.handoff-strip b {font-size:19px;color:#e3eee5;font-weight:600}
+.checkpoint {display:inline-flex;align-items:center;font-size:12px;color:#c9dbd2;gap:5px}
+.checkpoint input {accent-color:var(--accent)}
+.haul-ledger {grid-template-columns:repeat(5,minmax(0,1fr))}
+.viewport-panel.expanded-viewport {position:fixed;inset:8px;z-index:18;overflow:auto;background:var(--panel);box-shadow:0 0 0 15px #09131bec;margin:0}
+.expanded-viewport .exhibit-frame {height:calc(100dvh - 340px);min-height:270px}
+.expanded-viewport .viewport-top {padding:7px 14px}
+@media(max-width:720px){.haul-ledger{grid-template-columns:repeat(2,minmax(0,1fr))}.exhibit-frame{height:clamp(320px,55vh,460px)}.handoff-strip>div{padding:8px}.exhibit-tools{padding:6px}.exhibit-tabs,.exhibit-window{gap:1px}.exhibit-tools button{font-size:12px;padding:4px 6px}.lesson-launch{flex-wrap:wrap}.view-select .segmented{flex-wrap:wrap}.expanded-viewport .exhibit-frame{height:50dvh}}
 @media(max-width:560px){.model-console{flex-wrap:wrap}.model-console-actions{margin-left:auto}}

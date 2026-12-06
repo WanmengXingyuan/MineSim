@@ -162,7 +162,7 @@ export default function StopeSection({ state, selected }: SectionProps) {
   return <section className="stope-section" aria-label={`${selected} 采场工程剖面`}>
     <header className="ss-header">
       <div><b>{selected}</b><h3>沿倾向剖面</h3></div>
-      <span>{meta.level} m 中段 · 概念示意</span>
+      <span>{meta.level} m 中段 · {selected==='S-01'?'概念剖面由 +X 望 −X，下盘在左':'概念示意'}</span>
     </header>
     <SectionDrawing st={st} reserve={meta.reserve} level={meta.level} feature={feature} onPick={setFeature} />
     <div className="ss-caption"><span>{stageLabels[st.stage]}</span><strong>{describeMaterial(st)}</strong></div>

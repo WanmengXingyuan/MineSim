@@ -15,12 +15,24 @@ function carrierSchema(capacity: number) {
     cargo: z.number().min(0).max(capacity),
   }).strict();
 }
-const stopeSchema=z.object({id:z.string(),stage:z.enum(stages),truck:carrierSchema(mine.simulation.truckCapacity),solid:z.number().min(0).max(600),broken:z.number().min(0).max(600),removed:z.number().min(0).max(600),contaminant:z.number().min(0).max(100),inspected:z.boolean(),cleared:z.boolean(),cure:z.number().min(0).max(100),job:jobSchema.nullable()}).strict();
-const stateSchema=z.object({version:z.literal(2),skip:carrierSchema(mine.simulation.skipCapacity),time:z.number().min(0).max(1e9),stopes:z.array(stopeSchema).length(mine.stopes.length),systems:z.object({fan:z.boolean(),pump:z.boolean(),hoist:z.boolean()}).strict(),water:z.number().min(0).max(100),bin:z.number().min(0).max(mine.simulation.binCapacity),surface:z.number().min(0).max(3600),logs:z.array(z.object({time:z.number().min(0),text:z.string().max(300)}).strict()).max(80)}).strict();
+const loaderSchema = z.object({
+  phase: z.enum(['scoop','carry','tip','return']),
+  progress: z.number().min(0).max(1),
+  cargo: z.number().min(0).max(mine.simulation.loaderCapacity),
+}).strict();
+const parkedLoader = (): z.infer<typeof loaderSchema> => ({phase:'scoop',progress:0,cargo:0});
+const stopeSchema=z.object({loader:loaderSchema,id:z.string(),stage:z.enum(stages),truck:carrierSchema(mine.simulation.truckCapacity),solid:z.number().min(0).max(600),broken:z.number().min(0).max(600),removed:z.number().min(0).max(600),contaminant:z.number().min(0).max(100),inspected:z.boolean(),cleared:z.boolean(),cure:z.number().min(0).max(100),job:jobSchema.nullable()}).strict();
+const stateSchema=z.object({version:z.literal(3),skip:carrierSchema(mine.simulation.skipCapacity),time:z.number().min(0).max(1e9),stopes:z.array(stopeSchema).length(mine.stopes.length),systems:z.object({fan:z.boolean(),pump:z.boolean(),hoist:z.boolean()}).strict(),water:z.number().min(0).max(100),bin:z.number().min(0).max(mine.simulation.binCapacity),surface:z.number().min(0).max(3600),logs:z.array(z.object({time:z.number().min(0),text:z.string().max(300)}).strict()).max(80)}).strict();
 export type State=z.infer<typeof stateSchema>;
 export type Stope=State['stopes'][number];
 const cfg=mine.simulation;
-export function initialState():State { return {version:2,skip:parked(),time:0,stopes:mine.stopes.map(s=>({id:s.id,truck:parked(),stage:'planned',solid:s.reserve,broken:0,removed:0,contaminant:0,inspected:false,cleared:false,cure:0,job:null})),systems:{fan:true,pump:true,hoist:true},water:12,bin:0,surface:0,logs:[{time:0,text:'矿山系统就绪。选择 S-01，开始第一个生产循环。'}]}; }
+export function deliveredToPass(st: Stope): number {
+  return st.removed - st.loader.cargo - st.truck.cargo;
+}
+function haulProgress(st: Stope): number {
+  return 100 * deliveredToPass(st) / (st.solid + st.broken + st.removed);
+}
+export function initialState():State { return {version:3,skip:parked(),time:0,stopes:mine.stopes.map(s=>({id:s.id,loader:parkedLoader(),truck:parked(),stage:'planned',solid:s.reserve,broken:0,removed:0,contaminant:0,inspected:false,cleared:false,cure:0,job:null})),systems:{fan:true,pump:true,hoist:true},water:12,bin:0,surface:0,logs:[{time:0,text:'矿山系统就绪。选择 S-01，开始第一个生产循环。'}]}; }
 function log(s:State,text:string){s.logs=[{time:s.time,text},...s.logs].slice(0,80);}
 export function availableAction(s:Stope):Action|null {return ({planned:'prepare',prepared:'drill',drilled:'blast',ventilating:'inspect',ready:'muck',empty:'fill',review:'accept'} as Partial<Record<Stage,Action>>)[s.stage]??null;}
 export function blockReason(s:State,id:string,action:Action):string|null {
@@ -40,7 +52,7 @@ export function blockReason(s:State,id:string,action:Action):string|null {
 export function act(state:State,id:string,action:Action):State {
   const s=structuredClone(state),reason=blockReason(s,id,action); if(reason){log(s,`操作未执行：${reason}`);return s;}
   const st=s.stopes.find(x=>x.id===id)!;
-  if(['prepare','drill','muck','fill'].includes(action))st.job={kind:action as Job,progress:0};
+  if(['prepare','drill','muck','fill'].includes(action))st.job={kind:action as Job,progress:action==='muck'?haulProgress(st):0};
   if(action==='blast'){st.broken=st.solid;st.solid=0;st.stage='ventilating';st.contaminant=100;st.inspected=false;st.cleared=false;}
   if(action==='inspect'){st.inspected=true;st.stage='ready';}
   if(action==='accept'){st.stage='complete';}
@@ -76,27 +88,70 @@ function advanceHoist(s: State, dt: number) {
   }
 }
 
+function advanceTruck(s: State, st: Stope, dt: number) {
+  const truck = st.truck;
+  if (truck.cargo === 0) {
+    truck.position = Math.max(0, truck.position - dt / cfg.truckLeg);
+    if (truck.position < 1e-8) truck.position = 0;
+    return;
+  }
+  truck.position = Math.min(1, truck.position + dt / cfg.truckLeg);
+  if (truck.position > 1 - 1e-8) truck.position = 1;
+  if (truck.position < 1) return;
+  const delivered = Math.min(truck.cargo, cfg.binCapacity - s.bin);
+  truck.cargo -= delivered;
+  s.bin += delivered;
+  if (st.broken === 0 && st.loader.cargo === 0 && truck.cargo === 0) {
+    st.stage = 'empty';
+    st.job = null;
+    st.loader = parkedLoader();
+    log(s, st.id + ' · 末车卸矿完成，可开始充填。');
+  }
+}
+
+function advanceBucket(st: Stope, dt: number) {
+  const bucket = st.loader;
+  bucket.progress = Math.min(1, bucket.progress + dt / cfg.loaderSeconds[bucket.phase]);
+  if (bucket.progress < 1 - 1e-8) return;
+  bucket.progress = 0;
+  switch (bucket.phase) {
+    case 'scoop':
+      bucket.cargo = Math.min(cfg.loaderCapacity, st.broken, cfg.truckCapacity - st.truck.cargo);
+      st.broken -= bucket.cargo;
+      st.removed += bucket.cargo;
+      bucket.phase = 'carry';
+      break;
+    case 'carry':
+      bucket.phase = 'tip';
+      break;
+    case 'tip':
+      st.truck.cargo += bucket.cargo;
+      bucket.cargo = 0;
+      bucket.phase = 'return';
+      break;
+    case 'return':
+      bucket.phase = 'scoop';
+  }
+}
+
 function advanceHaulage(s: State, st: Stope, dt: number) {
   const truck = st.truck;
-  if (truck.cargo > 0) {
-    truck.position = Math.min(1, truck.position + dt / cfg.truckLeg);
-    if (truck.position < 1) return;
-    const delivered = Math.min(truck.cargo, cfg.binCapacity - s.bin);
-    truck.cargo -= delivered;
-    s.bin += delivered;
-    if (st.broken === 0 && truck.cargo === 0) {
-      st.stage = 'empty';
-      st.job = null;
-      log(s, st.id + ' · 末车卸矿完成，可开始充填。');
+  if (st.id === 'S-01') {
+    const bucket = st.loader;
+    const departing = truck.cargo > 0 && (truck.cargo >= cfg.truckCapacity || st.broken === 0 && bucket.cargo === 0);
+    const truckCanMove = truck.position > 0 || departing && (bucket.phase !== 'return' || bucket.progress >= .5);
+    if (bucket.phase === 'return' || (!departing && truck.position === 0)) {
+      advanceBucket(st, dt);
     }
-  } else if (truck.position > 0) {
-    truck.position = Math.max(0, truck.position - dt / cfg.truckLeg);
+    if (truckCanMove) advanceTruck(s, st, dt);
+  } else if (truck.cargo > 0 || truck.position > 0) {
+    advanceTruck(s, st, dt);
   } else {
     truck.cargo = Math.min(cfg.truckCapacity, st.broken);
     st.broken -= truck.cargo;
     st.removed += truck.cargo;
   }
-  if (st.job) st.job.progress = (st.removed - truck.cargo) / (st.solid + st.broken + st.removed) * 100;
+  if (st.job) st.job.progress = haulProgress(st);
 }
 
 export function tick(state:State,dt:number):State {
@@ -121,21 +176,34 @@ export function tick(state:State,dt:number):State {
   }return s;
 }
 export function parseSave(input:unknown):State {
-  // Version 1 accounted for every transported tonne directly in the bin or on surface.
-  const legacy = stateSchema.omit({skip:true,version:true,stopes:true}).extend({
-    version: z.literal(1), stopes: z.array(stopeSchema.omit({truck:true})).length(mine.stopes.length),
-  });
-  const old = legacy.safeParse(input);
-  const s = stateSchema.parse(old.success ? {
-    ...old.data, version: 2, skip: parked(),
-    stopes: old.data.stopes.map(st => ({...st, truck: parked()})),
-  } : input);
+  const previousStope = stopeSchema.omit({loader:true});
+  const legacyBase = stateSchema.omit({version:true,stopes:true});
+  const v1 = legacyBase.omit({skip:true}).extend({version:z.literal(1),
+    stopes:z.array(previousStope.omit({truck:true})).length(mine.stopes.length)});
+  const v2 = legacyBase.extend({version:z.literal(2),stopes:z.array(previousStope).length(mine.stopes.length)});
+  let candidate = input;
+  const version = z.object({version:z.number()}).parse(input).version;
+  if (version === 1) {
+    const old = v1.parse(input);
+    candidate = {...old,version:3,skip:parked(),stopes:old.stopes.map(st=>({...st,truck:parked(),loader:parkedLoader()}))};
+  } else if (version === 2) {
+    const old = v2.parse(input);
+    candidate = {...old,version:3,stopes:old.stopes.map(st=>({...st,loader:parkedLoader()}))};
+  }
+  const s = stateSchema.parse(candidate);
   const close=(a:number,b:number)=>Math.abs(a-b)<0.001;
   for(let i=0;i<s.stopes.length;i++){
     const st=s.stopes[i],meta=mine.stopes[i];
     if(st.id!==meta.id||!close(st.solid+st.broken+st.removed,meta.reserve))throw Error('采场编号或矿石守恒校验失败');
     if(meta.prerequisite&&(st.stage!=='planned'||st.job!==null)&&s.stopes.find(x=>x.id===meta.prerequisite)?.stage!=='complete')throw Error('采场顺序不一致');
-    if (st.truck.cargo > st.removed || (st.truck.cargo > 0 && !['ready','ventilating'].includes(st.stage))) throw Error('车载矿量与采场不一致');
+    const loader = st.loader;
+    const loadedBucket = loader.phase === 'carry' || loader.phase === 'tip';
+    const loaderActive = loader.phase !== 'scoop' || loader.progress > 0;
+    if (loadedBucket !== (loader.cargo > 0) ||
+        (loaderActive && (st.id !== 'S-01' || !['ready','ventilating'].includes(st.stage))) ||
+        (loadedBucket && (st.truck.position > 0 || loader.cargo + st.truck.cargo > cfg.truckCapacity)))
+      throw Error('铲运机状态与交接矿量不一致');
+    if (st.truck.cargo + loader.cargo > st.removed || (st.truck.cargo > 0 && !['ready','ventilating'].includes(st.stage))) throw Error('车载矿量与采场不一致');
     const before=['planned','prepared','drilled'].includes(st.stage);
     if(before?!close(st.solid,meta.reserve):!close(st.solid,0))throw Error('矿石状态与工序不一致');
     if(['empty','curing','review','complete'].includes(st.stage)&&!close(st.removed,meta.reserve))throw Error('未完成出矿');
@@ -143,6 +211,6 @@ export function parseSave(input:unknown):State {
     if(st.stage==='ready'&&(!st.inspected||!s.systems.fan))throw Error('缺少有效检查');
     if(['review','complete'].includes(st.stage)&&!close(st.cure,100))throw Error('养护状态不完整');
   }
-  if(!close(s.stopes.reduce((n,x)=>n+x.removed,0),s.bin+s.surface+s.skip.cargo+s.stopes.reduce((n,st)=>n+st.truck.cargo,0)))throw Error('运输矿量守恒校验失败');
+  if(!close(s.stopes.reduce((n,x)=>n+x.removed,0),s.bin+s.surface+s.skip.cargo+s.stopes.reduce((n,st)=>n+st.truck.cargo+st.loader.cargo,0)))throw Error('运输矿量守恒校验失败');
   return s;
 }

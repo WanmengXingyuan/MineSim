@@ -1,0 +1,39 @@
+.s01a {
+  container-type:inline-size;
+  --atlas-edge:#3a515a;
+  color:#e0e9e9;
+  background:#102028;
+  border:1px solid var(--atlas-edge);
+  border-radius:8px;
+  overflow:hidden;
+}
+.s01a-heading {display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 18px 11px}
+.s01a-heading h3 {font-size:18px;line-height:1.4;font-weight:600;color:#e1ebeb;margin:0}
+.s01a-heading p {margin:3px 0 0;color:#a1b4b9;font-size:13px}
+.s01a-heading>span {color:#aed4c5;border:1px solid #456055;padding:4px 7px;border-radius:3px;font-size:13px}
+.s01a-tabs {display:flex;gap:3px;margin:0 16px 10px;padding:3px;background:#0c181e;border:1px solid #324851;border-radius:5px;width:fit-content}
+.s01a-tabs button {border:0;border-radius:3px;padding:7px 13px;font:inherit;font-size:14px;background:transparent;color:#afc2c7;cursor:pointer}
+.s01a-tabs button[aria-pressed="true"] {color:#b9ead7;background:#2b463f}
+.s01a-tabs button:focus-visible {outline:2px solid #9ce6ca;outline-offset:1px}
+.s01a-pair {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:0 14px}
+.s01a-pair figure {min-width:0;display:flex;flex-direction:column;border:1px solid var(--atlas-edge);border-radius:5px;overflow:hidden;margin:0}
+.s01a-pair[data-plate="plan"] .s01a-section,.s01a-pair[data-plate="section"] .s01a-plan {display:none}
+.s01a-pair figcaption {text-align:start;padding:8px 10px;background:#1a2e35;font-size:14px;letter-spacing:.02em;color:#d5e3df;border-bottom:1px solid var(--atlas-edge)}
+.s01a-paper {display:block;width:100%;height:auto;max-height:45vh;min-height:180px;background:#14242b}
+.s01a-paper text {font-family:"Segoe UI","Microsoft YaHei",sans-serif}
+.s01a-stamp,.s01a-small {font-size:15px;fill:#b7c9cc}
+.s01a-small {font-size:14px;fill:#f2ecdb}
+.s01a-note {font-size:17px;font-weight:550;fill:#edf2eb;paint-order:stroke;stroke:#14242b;stroke-width:3;stroke-linejoin:round}
+.s01a-leader {fill:none;stroke:#a6babd;stroke-width:1.2;stroke-linejoin:round}
+.s01a-foot {margin:0;padding:10px 17px 14px;font-size:13px;line-height:1.65;color:#a7bbc1;text-wrap:pretty}
+@container(min-width:840px){
+  .s01a-tabs {display:none}
+  .s01a-pair {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .s01a-pair[data-plate] figure.s01a-plan,.s01a-pair[data-plate] figure.s01a-section {display:flex}
+}
+@container(max-width:440px){
+  .s01a-pair {padding:0 5px}
+  .s01a-paper .s01a-stamp {font-size:17px}
+  .s01a-paper .s01a-note {font-size:19px}
+  .s01a-foot {font-size:12px}
+}

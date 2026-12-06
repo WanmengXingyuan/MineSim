@@ -370,10 +370,11 @@ export default function MineView(props:Props){
       truck.visible = Boolean(active)&&(!local||active?.id===p.selected);
       if (active) {
         const meta = mine.stopes.find(item => item.id === active.id)!;
-        const crosscut = 34 - meta.z;
+        const startZ = active.id === 'S-01' ? 34 : meta.z;
+        const crosscut = 34 - startZ;
         const travel = active.truck.position * (crosscut + meta.x - passX);
         const inCrosscut = travel < crosscut;
-        truck.position.set(meta.x - Math.max(0,travel-crosscut),meta.level+7,meta.z+Math.min(crosscut,travel));
+        truck.position.set(meta.x - Math.max(0,travel-crosscut),meta.level+7,startZ+Math.min(crosscut,travel));
         truck.rotation.y = inCrosscut ? Math.PI/2 : 0;
         if (active.truck.cargo === 0) truck.rotation.y += Math.PI;
         truckRock.visible = active.truck.cargo > 0;

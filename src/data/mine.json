@@ -83,6 +83,13 @@
     "truckCapacity": 30,
     "skipCapacity": 20,
     "truckLeg": 3,
-    "skipLeg": 2
+    "skipLeg": 2,
+    "loaderCapacity": 5,
+    "loaderSeconds": {
+      "scoop": 1,
+      "carry": 3,
+      "tip": 1,
+      "return": 3
+    }
   }
 }

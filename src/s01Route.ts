@@ -3,11 +3,12 @@ import { S01_LAYOUT as gallery } from './s01Layout';
 
 /** Hinge-centre coordinates in the S-01 exhibit, metres. */
 export const LOADER_ROUTE = {
-  faceZ: gallery.drawZ + 4.1,
+  faceZ: gallery.drawZ + 5.55,
   parkingOffset: .65,
   turnStartZ: gallery.transferZ - 8,
   turnRadiusX: 6.8,
-  tipX: 4.82,
+  truckLoadX: -4.6,
+  tipX: -4.6 + 5.62,
 } as const;
 
 const route = LOADER_ROUTE;

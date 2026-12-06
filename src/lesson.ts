@@ -1,5 +1,5 @@
 import {
-  act, blockReason, clearance, initialState, mine, parseSave, tick,
+  act, blockReason, clearance, initialState, jobBlocked, mine, parseSave, tick,
 } from './engine';
 import type { Action, State } from './engine';
 
@@ -31,6 +31,21 @@ export function advanceLessonClock(state: State, seconds: number): State {
   let next = state;
   for (let left = seconds; left > 0 && !firstTruckLoaded(next); left -= .25) {
     next = tick(next, Math.min(.25,left));
+  }
+  return next;
+}
+
+export function nextUnloading(state: State, stopAtFirstTruck: boolean): State {
+  const current = state.stopes[0];
+  if (current.stage !== 'ready' || (current.job ? jobBlocked(state,current) : blockReason(state,current.id,'muck'))) return state;
+  let next = current.job ? state : act(state,current.id,'muck');
+  const cycles = mine.simulation.loaderSeconds;
+  const limit = cycles.scoop + cycles.carry + cycles.tip + cycles.return + 2 * mine.simulation.truckLeg + 2;
+  for (let t=0; t<limit; t+=.25) {
+    next=tick(next,.25);
+    const st=next.stopes[0];
+    if (!st.job || jobBlocked(next,st) || (stopAtFirstTruck && firstTruckLoaded(next))) break;
+    if (st.loader.phase==='tip' && st.loader.progress===0) break;
   }
   return next;
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import MineView from './MineView';
 import S01Showcase from './S01Showcase';
 import S01Atlas from './S01Atlas';
-import { advanceLessonClock, firstTruckLoaded } from './lesson';
+import { advanceLessonClock, firstTruckLoaded, nextUnloading } from './lesson';
 import StopeSection from './StopeSection';
 import { createMuckingLesson } from './lesson';
 import { act, availableAction, blockReason, clearance, deliveredToPass, initialState, jobBlocked, mine, parseSave, stageLabels, tick, toggleSystem, actionLabels } from './engine';
@@ -71,7 +71,7 @@ export default function App(){
     } else {
       previousView.current = {selected,speed,running,view,camera};
       setView('showcase');
-      setCamera('cutaway');
+      setCamera('inside');
       setCapture(true);
       setExpanded(false);
       setRunning(false);
@@ -101,6 +101,8 @@ export default function App(){
   const st=state.stopes.find(x=>x.id===selected)!,meta=mine.stopes.find(x=>x.id===selected)!;
   const action=availableAction(st),reason=action?blockReason(state,selected,action):null;
   const activeStope = workingStope(state);
+  const mayStudyLoad = inLesson && selected==='S-01' && st.stage==='ready' && !running &&
+    !(st.job ? jobBlocked(state,st) : blockReason(state,selected,'muck'));
   const pausedJob=st.job?jobBlocked(state,st):null;
   const loading = st.job?.kind==='muck' || st.loader.cargo>0 || st.truck.cargo>0;
   const bucketActivity = loading ? {scoop:'取矿',carry:'载矿行驶',tip:'举斗卸矿',return:'空斗返回'}[st.loader.phase] : '待命';
@@ -144,11 +146,11 @@ export default function App(){
               </div>
             </div>
             {camera==='atlas'?<S01Atlas state={state}/>:<div className="exhibit-frame">
-              <S01Showcase state={state} cameraMode={camera} reset={cameraReset} running={running} speed={speed}/>
+              <S01Showcase key={inLesson?'rehearsal':'mine'} rehearsal={inLesson} state={state} cameraMode={camera} reset={cameraReset} running={running} speed={speed}/>
             </div>}
             <div className="handoff-strip" aria-label="S-01 装运状态">
               <div><span>出矿点 · 碎矿</span><b>{fmt(st.broken)} <small>t</small></b></div>
-              <div><span>铲斗 · {bucketActivity}</span><b>{fmt(st.loader.cargo)} <small>/ 5 t</small></b></div>
+              <div><span>{st.loader.phase==='tip'?'本斗 · 卸完交接':'铲斗 · '+bucketActivity}</span><b>{fmt(st.loader.cargo)} <small>/ 5 t</small></b></div>
               <div><span>矿车 · {truckActivity}</span><b>{fmt(st.truck.cargo)} <small>/ 30 t</small></b></div>
             </div>
           </> : view==='section' ? <StopeSection key={selected} selected={selected} state={state}/> : (
@@ -161,6 +163,12 @@ export default function App(){
                 : <small>{reason ?? (st.stage==='curing' ? `充填体养护进度 ${Math.floor(st.cure)}%` : st.stage==='ventilating' ? `污染指数 ${st.contaminant.toFixed(1)}，等待模拟检查` : '操作对象为画面中选定的采场')}</small>}
             </div>
             <div className="model-console-actions">
+              {inLesson && view==='showcase' && selected==='S-01' && st.stage==='ready' && <>
+                <button type="button" disabled={!mayStudyLoad || st.broken===0 && st.loader.phase!=='carry'}
+                  onClick={()=>setLessonState(s=>s && nextUnloading(s,capture))}>定位下一斗卸料</button>
+                <button type="button" disabled={!mayStudyLoad || !st.job}
+                  onClick={()=>setLessonState(s=>s && (capture ? advanceLessonClock(s,.25) : tick(s,.25)))}>步进 0.25 秒</button>
+              </>}
               {activeStope && activeStope.id !== selected &&
                 <button onClick={()=>{setSelected(activeStope.id);setView('focus');}}>定位作业采场 {activeStope.id}</button>}
               {st.stage==='drilled' && <label><input type="checkbox" checked={st.cleared}
@@ -180,7 +188,7 @@ export default function App(){
           <div className="playback"><a className="jump-control" href="#mine-actions">当前作业</a><button className={`play-button ${running?'playing':''}`} onClick={()=>setRunning(!running)}><Icon name={running?'pause':'play'} size={17}/>{running?'暂停计时':'继续计时'}</button><div className="speed"><span>速度</span>{[1,4,12].map(n=><button key={n} aria-pressed={speed===n} className={speed===n?'on':''} onClick={()=>setSpeed(n)}>{n}×</button>)}</div><span className="time-note">压缩教学时间</span></div>
         </section>
         <section className="haul-ledger" aria-label="运输交接记录">
-          <div><span>铲运机 · 斗内</span><b>{fmt(state.stopes.reduce((n, st) => n + st.loader.cargo, 0))} t</b></div>
+          <div><span>铲运机 · 待交接</span><b>{fmt(state.stopes.reduce((n, st) => n + st.loader.cargo, 0))} t</b></div>
           <div><span>运输车 · 全矿在途</span><b>{fmt(state.stopes.reduce((n, st) => n + st.truck.cargo, 0))} t</b></div>
           <div><span>井底矿仓</span><b>{fmt(state.bin)} t</b></div>
           <div><span>箕斗 · {state.systems.hoist ? (state.skip.cargo ? '重载上行' : state.skip.position ? '空载返回' : '井底待装') : '停机'}</span><b>{fmt(state.skip.cargo)} t</b></div>
@@ -201,7 +209,7 @@ export default function App(){
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.4.0 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.4.1 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
     {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>从一块矿石，到一个完整循环。</h2><p>MineSim 是地下金属矿山教学原型。选择采场、执行当前工序，观察生产与辅助系统的联动。</p><h3>在三维模型中作业</h3><p>在模型下方启动当前工序。作业状态标记位于采场旁；暂停计时可停在当前工序观察。S-01 出矿点样板可在剖切、巷内和平剖图之间切换，演练会在第六斗卸完的瞬间定格。查看其他采场后，可用「定位作业采场」回到正在工作的采场。</p><h3>观察典型采场</h3><p>在「采场剖面」选择构造标注，沿矿体往下找到出矿点。切换「三维局部」观察巷道在剖面前后的延伸。「进入出矿演练」会暂停当前矿山并打开独立样例，点击「启动出矿运输」后可跟随第一车矿。结束演练即可回到原进度。</p><h3>生产循环</h3><ol><li>选择 S-01，点击「开始采准」，将速度设为 4×。</li><li>采准结束后开始凿岩；确认模拟撤人警戒后执行爆破。</li><li>观察污染指数下降，达到阈值后点击「检查并放行」。</li><li>启动出矿运输，观察采场、矿仓与地表矿量变化。</li><li>开始充填，等待养护演示结束，手动验收，解锁 S-02。</li><li>试着关闭通风机、提升系统或排水泵，观察联锁与日志。</li></ol><h3>已实现与简化边界</h3><p>三中段、六采场；预设井巷、抽象采准与凿岩；单采场状态机；矿量守恒；污染衰减、集水仓和矿仓模型；本地存档。风流粒子只表示路径，未求解风网。辅助斜坡道与井架为概念几何。</p><p>矿体稳固性、采场尺寸、开采顺序与充填强度均未完成工程核验。S-01 至 S-06 串行解锁仅用于展示工序依赖，不是推荐的实际回采顺序。矿量不含损失、贫化和选矿；时间、65% 水位和污染指数 10 均为演示参数。</p><h3>典型采场的工程依据</h3><p>本图采用一种横向布置。下盘巷道经穿脉进路接入矿体，剖面把上部作业位置与下部出矿点放在同一张图上。剖面线长和矿量之间没有换算关系。</p>
       <p><a href="https://www.sec.gov/Archives/edgar/data/1517006/000095010324015266/dp219515_ex9601.htm" target="_blank" rel="noreferrer">Cerro Los Gatos 技术报告 · §13.6.9，图 13.13</a></p>

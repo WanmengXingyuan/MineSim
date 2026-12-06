@@ -58,13 +58,14 @@ function PlanDrawing({st}:{st:Stope}) {
     [10.5,nearRail],[15,nearRail],[15,farRail],[g.passX-4.8,farRail],
     [g.passX-4.8,nearRail],[-halfCross,nearRail],
   ].map(([xx,zz])=>`${xp(xx)},${zp(zz)}`).join(' ');
-  const {faceZ, turnStartZ: turnStart, turnRadiusX: turnRadius, tipX} = LOADER_ROUTE;
+  const {faceZ, turnStartZ: turnStart, turnRadiusX: turnRadius, tipX, truckLoadX} = LOADER_ROUTE;
+  const parkedTruck=xp(truckLoadX), handover=xp(truckLoadX+1.3);
   const carryRoute=`M ${x} ${zp(faceZ)} V ${zp(turnStart)} A ${turnRadius*scale} ${(g.transferZ-turnStart)*scale} 0 0 0 ${xp(turnRadius)} ${z} H ${xp(tipX)}`;
   const active=st.stage==='ready'||st.loader.cargo>0||st.truck.cargo>0||(st.stage==='ventilating'&&st.removed>0);
   const loader=loaderPose(st.loader.phase, st.loader.progress);
   // SVG +Y points toward exhibit +Z. The marker's nose initially points up the sheet.
   const markerAngle = 90 - loader.heading * 180 / Math.PI;
-  const truckX=x+(pass-x)*st.truck.position, grate=xp(g.passX+g.grateOffsetX);
+  const truckX=parkedTruck+(pass-parkedTruck)*st.truck.position, grate=xp(g.passX+g.grateOffsetX);
   return <Paper title="出矿中段运输平面" summary="俯视，正X向右，正Z向下。铲运机从出矿点沿穿脉巷向下盘交接处行驶。运输车沿走向向负X侧的溜井口运矿。">
     {id=><>
       <Stamp x={19} y={24} text="俯视   +X 向右 · +Z 向下"/>
@@ -73,9 +74,9 @@ function PlanDrawing({st}:{st:Stope}) {
       <path d={`M ${x} ${y-39} V ${z+45}`} fill="none" stroke="#c1cfd0" strokeDasharray="10 4 2 4" opacity=".6"/>
       {[y-39,z+45].map((yy,i)=><g key={i}><path d={`M ${x-21} ${yy} h17 m-5 -4 5 4 -5 4`} stroke="#d9e2e0" fill="none"/><text x={x-24} y={yy+4} textAnchor="end" className="s01a-small">A{i===1?'′':''}</text></g>)}
       <path d={carryRoute} stroke={tone.lhd} strokeDasharray="6 5" fill="none" strokeWidth="2"/>
-      <path d={`M${x} ${z} H${pass}`} stroke={tone.truck} strokeDasharray="7 5" fill="none" strokeWidth="2"/>
+      <path d={`M${parkedTruck} ${z} H${pass}`} stroke={tone.truck} strokeDasharray="7 5" fill="none" strokeWidth="2"/>
       <Arrow x={x} y={(z+y)/2} rotation={90} color={tone.lhd}/><Arrow x={(x+pass)/2} y={z} rotation={180} color={tone.truck}/>
-      <Station x={x} y={y}/><Station x={x} y={z}/>
+      <Station x={x} y={y}/><Station x={handover} y={z}/>
       <circle cx={grate} cy={z} r="12" fill="#142229" stroke="#c4aba0" strokeWidth="2"/><path d={`M ${grate-6} ${z-5} l6 9 6-9`} fill="none" stroke="#dbc5a9" strokeWidth="2"/>
       {active&&<>
         <g transform={`translate(${xp(loader.x)} ${zp(loader.z)}) rotate(${markerAngle})`}>
@@ -87,7 +88,7 @@ function PlanDrawing({st}:{st:Stope}) {
       <Note x={x-57} y={(z+y)/2-5} anchor="end" title="穿脉出矿巷" leader={`M ${x-21} ${(z+y)/2+2} h-28`}/>
       <Note x={grate+11} y={z+66} title="溜井口" leader={`M ${grate} ${z+14} v34 l7 9`}/>
       <Note x={xp(11)} y={zp(11)} title="装车硐室" leader={`M ${xp(8)} ${zp(bayLip)} l9 -20 h6`}/>
-      <Note x={x+31} y={z+54} title="装车交接处" leader={`M ${x+5} ${z+6} l18 25 v15`}/>
+      <Note x={x+31} y={z+54} title="装车交接处" leader={`M ${handover+4} ${z+6} l32 25 h14 v15`}/>
       <text x={(x+pass)/2} y={z-32} textAnchor="middle" className="s01a-note">下盘运输巷</text>
       <circle cx="31" cy="313" r="4" fill={tone.lhd}/><Stamp x={42} y={318} text="铲运路线"/>
       <circle cx="135" cy="313" r="4" fill={tone.truck}/><Stamp x={146} y={318} text="车辆路线"/>
@@ -150,6 +151,6 @@ export default function S01Atlas({state}:{state:State}) {
       <figure className="s01a-plan"><figcaption>下部运输平面</figcaption><PlanDrawing st={st}/></figure>
       <figure className="s01a-section"><figcaption>A—A′ 采场剖面</figcaption><SectionDrawing st={st}/></figure>
     </div>
-    <p className="s01a-foot">A—A′ 穿过出矿点与装车交接处，箭头指向 +X。巷道绘出设计轮廓，设备与矿石随模拟更新。</p>
+    <p className="s01a-foot">A—A′ 穿过出矿点和下盘运输巷，箭头指向 +X。矿车停在交叉口的溜井一侧，给铲运机留出回转空间。</p>
   </section>;
 }

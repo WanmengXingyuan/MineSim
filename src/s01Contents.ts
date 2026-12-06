@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {S01_LAYOUT as L} from './s01Layout';
-import {rockNoise,sectionAt,sequence} from './s01Rock';
+import {rockNoise,sectionAt} from './s01Rock';
+import {brokenOrePile} from './s01MuckPile';
 import type {Stope} from './engine';
 
 function solidGeometry(cut:boolean,fill:boolean,height=30.35){
@@ -67,58 +68,11 @@ export function createContents(map:T.Texture,cut:boolean) {
   };
   const fill=new T.Mesh(solidGeometry(cut,true,1),new T.MeshStandardMaterial({map,vertexColors:true,roughness:.95,side:T.DoubleSide}));
   fill.castShadow=true;fill.receiveShadow=true;group.add(fill);
-  const count=170,random=sequence(747);
-  const pileBed=new T.Group();group.add(pileBed);
-  function heap(radiusX:number,radiusZ:number,centreZ:number,height:number){
-    const rings=7,segments=24,vertices:number[]=[],uv:number[]=[];
-    function v(r:number,a:number){
-      const angle=2*Math.PI*a/segments;
-      return [r*radiusX*Math.cos(angle),(1-r**1.5)*height,centreZ+r*radiusZ*Math.sin(angle)];
-    }
-    function tri(points:number[][]){for(const pos of points){vertices.push(...pos);uv.push(pos[0]*.42,(pos[2]+pos[1]*.33)*.42);}}
-    for(let j=0;j<rings;j++)for(let i=0;i<segments;i++){
-      const a=v(j/rings,i),b=v((j+1)/rings,i),c=v(j/rings,i+1),d=v((j+1)/rings,i+1);
-      if(j>0)tri([a,c,b]);
-      tri([c,d,b]);
-    }
-    const geo=new T.BufferGeometry();geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
-    geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.computeVertexNormals();
-    const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({map,color:0x83705a,roughness:1}));
-    mesh.castShadow=true;mesh.receiveShadow=true;pileBed.add(mesh);
-  }
-  heap(8.3,4.4,1.2,9.6);heap(2.55,3.5,2.5,2.45);
-  const rubble=new T.InstancedMesh(new T.DodecahedronGeometry(1,0),new T.MeshStandardMaterial({map,roughness:.9,metalness:.1,flatShading:true}),count);
-  const tm=new T.Object3D();
-  // A broad pile bedding the stope and a smaller toe visible from the drawpoint.
-  const rocks=Array.from({length:count},(_,i)=>{
-    const toe=i<48;
-    const radial=Math.sqrt(random()),a=2*Math.PI*random();
-    const x=Math.cos(a)*radial*(toe?2.55:8.3);
-    const z=Math.sin(a)*radial*(toe?3.5:4.4)+(toe?2.5:1.2);
-    const size=.28+random()*(toe?.55:1.15);
-    const centralRadius=Math.hypot(x/8.3,(z-1.2)/4.4);
-    const toeRadius=Math.hypot(x/2.55,(z-2.5)/3.5);
-    const top=Math.max(0,(1-centralRadius**1.5)*9.6,(1-toeRadius**1.5)*2.45)+size*.17;
-    const rx=random()*Math.PI,ry=random()*6.28,rz=random()*Math.PI;
-    const shade=new T.Color().setHSL(.074+random()*.035,.12+random()*.19,.22+random()*.23);
-    rubble.setColorAt(i,shade);
-    return {x,z,size,top,rx,ry,rz};
-  });
-  rubble.castShadow=true;rubble.receiveShadow=true;rubble.frustumCulled=false;group.add(rubble);
-  let lastBroken=-1,lastHeight=-1;
+  const pile=brokenOrePile(map); group.add(pile.group);
+  let lastHeight=-1;
   function update(st:Stope){
     ore.visible=st.solid>0;
-    rubble.visible=st.broken>0;
-    pileBed.visible=rubble.visible;
-    if(lastBroken!==st.broken){
-      const amount=st.broken/600, factor=Math.cbrt(amount);
-      pileBed.scale.setScalar(factor);
-      rocks.forEach((r,i)=>{
-        tm.position.set(r.x*factor,Math.max(.07,r.top*factor),r.z*factor);
-        tm.rotation.set(r.rx,r.ry,r.rz);tm.scale.set(r.size*factor,r.size*.72*factor,r.size*.84*factor);
-        tm.updateMatrix();rubble.setMatrixAt(i,tm.matrix);
-      });rubble.instanceMatrix.needsUpdate=true;lastBroken=st.broken;
-    }
+    pile.update(st.broken);
     const f=st.job?.kind==='fill'?st.job.progress/100:['curing','review','complete'].includes(st.stage)?1:0;
     fill.visible=f>.001;
     if(fill.visible && Math.abs(lastHeight-f)>.002){

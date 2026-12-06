@@ -13,7 +13,8 @@ import S01Atlas from './S01Atlas';
 import './s01Showcase.css';
 
 type CameraMode='cutaway'|'inside';
-type Props={state:State;cameraMode:CameraMode;reset:number;running:boolean;speed:number};
+type Station='drawpoint'|'bay'|'loading';
+type Props={state:State;cameraMode:CameraMode;reset:number;running:boolean;speed:number;rehearsal:boolean};
 type Walk='forward'|'back'|'left'|'right'|'turnLeft'|'turnRight';
 const directions:Record<string,Walk>={KeyW:'forward',ArrowUp:'forward',KeyS:'back',ArrowDown:'back',KeyA:'left',ArrowLeft:'turnLeft',KeyD:'right',ArrowRight:'turnRight',KeyQ:'turnLeft',KeyE:'turnRight'};
 const clamp=T.MathUtils.clamp;
@@ -54,10 +55,12 @@ function destroyScene(scene:T.Scene,renderer:T.WebGLRenderer){
 }
 export default function S01Showcase(props:Props){
   const [failed,setFailed]=useState(false);
+  const [station,setStationLabel]=useState<Station>(props.rehearsal?'loading':'drawpoint');
+  const stationRef=useRef(station);
   const mount=useRef<HTMLDivElement>(null),live=useRef(props);live.current=props;
   const drawLabel=useRef<HTMLSpanElement>(null),haulLabel=useRef<HTMLSpanElement>(null);
   const held=useRef(new Set<Walk>());
-  const tools=useRef<{reset:()=>void;station:(pass:boolean)=>void}|null>(null);
+  const tools=useRef<{reset:()=>void;station:(location:Station)=>void}|null>(null);
   const stope=props.state.stopes.find(st=>st.id==='S-01')!;
   useEffect(()=>{
     const host=mount.current;
@@ -81,6 +84,25 @@ export default function S01Showcase(props:Props){
     const sh=sun.shadow.camera;sh.left=-42;sh.right=42;sh.top=36;sh.bottom=-36;sh.near=.5;sh.far=135;
     sun.shadow.bias=-.0008;sun.shadow.normalBias=.13;
     const rim=new T.DirectionalLight(0x95c7de,2.15);rim.position.set(-20,18,-22);scene.add(rim);
+    // A roof fixture at the loading bay rakes across the bucket lip and the outer bed rail.
+    const bayLamp=new T.Group();
+    bayLamp.position.set(1.3,5.66,20.0);
+    scene.add(bayLamp);
+    const housing=new T.Mesh(new T.BoxGeometry(.94,.14,.24),new T.MeshStandardMaterial({color:0x343d3e,roughness:.76}));
+    const lens=new T.Mesh(new T.BoxGeometry(.78,.055,.20),new T.MeshStandardMaterial({color:0xe7d9bb,emissive:0xffdfae,emissiveIntensity:1.2}));
+    lens.position.y=-.10;
+    const hanger=new T.Mesh(new T.CylinderGeometry(.036,.036,.78,8),housing.material);
+    hanger.position.y=.41;
+    bayLamp.add(housing,lens,hanger);
+    const taskLight=new T.SpotLight(0xffdfb4,68,18,Math.PI*.31,.68,2);
+    taskLight.position.y=-.18;
+    taskLight.target.position.set(-3.1,-3.3,4.4);
+    taskLight.castShadow=true;
+    taskLight.shadow.mapSize.set(768,768);
+    taskLight.shadow.camera.near=.4;
+    taskLight.shadow.normalBias=.018;
+    taskLight.shadow.bias=-.0003;
+    bayLamp.add(taskLight,taskLight.target);
     const map=stoneTexture(),common=new T.Group();scene.add(common);addServices(common,map);
     const fleet=createS01Vehicles();common.add(fleet.group);
     const process=createProcessEquipment();common.add(process.group);
@@ -99,13 +121,25 @@ export default function S01Showcase(props:Props){
     backplate.position.y=-3.55;backplate.rotation.x=-Math.PI/2;backplate.receiveShadow=true;scene.add(backplate);
     let mode:CameraMode|null=null,yaw=0,pitch=0,drag:number|null=null,mx=0,my=0;
     const eye=new T.Vector3();
-    function setStation(isPass:boolean){
-      if(isPass){eye.set(8.45,1.77,17.75);yaw=Math.atan2(-8.45,17.75-23.35);pitch=.07;}
-      else{eye.set(1.65,1.76,16.1);yaw=Math.atan2(-1.65,15);pitch=.075;}
+    function setStation(location:Station){
+      stationRef.current=location;
+      setStationLabel(location);
+      camera.fov=location==='loading'?(camera.aspect<1.55?66:47):71;
+      camera.updateProjectionMatrix();
+      if (location==='loading'){
+        // Elevated side view in the flared bay, looking across the rear sill.
+        eye.set(4.35,3.26,17.30);
+        yaw=Math.atan2(-.95-eye.x,eye.z-L.transferZ);
+        pitch=Math.atan2(2.24-eye.y,Math.hypot(eye.x+.95,L.transferZ-eye.z));
+      } else if(location==='bay'){
+        eye.set(8.45,1.77,17.75);yaw=Math.atan2(-8.45,17.75-23.35);pitch=.07;
+      } else {
+        eye.set(1.65,1.76,16.1);yaw=Math.atan2(-1.65,15);pitch=.075;
+      }
       held.current.clear();
     }
     function resetCamera(){
-      if(live.current.cameraMode==='inside'){setStation(false);return;}
+      if(live.current.cameraMode==='inside'){setStation(stationRef.current);return;}
       orbit.target.set(-8.5,12,10);
       const ar=camera.aspect;
       const distance=ar<1.32?Math.max(1,1.32/ar):1;
@@ -120,7 +154,8 @@ export default function S01Showcase(props:Props){
       camera.fov=indoor?71:35;camera.near=indoor?.06:.32;camera.updateProjectionMatrix();
       scene.background=new T.Color(indoor?0x20292d:0x28343a);
       scene.fog=indoor?new T.FogExp2(0x272a2c,.015):new T.Fog(0x28343a,96,185);
-      ambient.intensity=indoor?1.24:1.8;sun.visible=rim.visible=backplate.visible=!indoor;
+      ambient.intensity=indoor?1.11:1.8;sun.visible=rim.visible=backplate.visible=!indoor;
+      bayLamp.visible=indoor;
       canvas.style.cursor=indoor?'crosshair':'grab';
       mode=next;held.current.clear();resetCamera();
     }
@@ -140,6 +175,12 @@ export default function S01Showcase(props:Props){
       yaw+=(e.clientX-mx)*.005;pitch=clamp(pitch-(e.clientY-my)*.004,-1.07,1.1);mx=e.clientX;my=e.clientY;
     }
     function up(e:PointerEvent){if(e.pointerId===drag)drag=null;}
+    function zoom(e:WheelEvent){
+      if(mode!=='inside'||stationRef.current!=='loading')return;
+      e.preventDefault();
+      camera.fov=clamp(camera.fov*Math.exp(clamp(e.deltaY,-180,180)*.001),34,75);
+      camera.updateProjectionMatrix();
+    }
     function keydown(e:KeyboardEvent){
       const direction=directions[e.code];
       if(mode==='inside'&&direction){e.preventDefault();held.current.add(direction);}
@@ -149,6 +190,7 @@ export default function S01Showcase(props:Props){
     const lost=()=>setFailed(true);
     canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);
     canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);
+    canvas.addEventListener('wheel',zoom,{passive:false});
     canvas.addEventListener('keydown',keydown);window.addEventListener('keyup',keyup);
     canvas.addEventListener('blur',blur);window.addEventListener('blur',blur);canvas.addEventListener('webglcontextlost',lost);
     function moveEye(dt:number){
@@ -156,7 +198,7 @@ export default function S01Showcase(props:Props){
       const forward=Number(keys.has('forward'))-Number(keys.has('back'));
       const right=Number(keys.has('right'))-Number(keys.has('left'));
       yaw+=dt*1.44*(Number(keys.has('turnRight'))-Number(keys.has('turnLeft')));
-      const speed=dt*4.5/Math.max(1,Math.hypot(forward,right));
+      const speed=stationRef.current==='loading'?0:dt*4.5/Math.max(1,Math.hypot(forward,right));
       const nextX=eye.x+speed*(forward*Math.sin(yaw)+right*Math.cos(yaw));
       const nextZ=eye.z+speed*(-forward*Math.cos(yaw)+right*Math.sin(yaw));
       if(groundIsClear(nextX,eye.z))eye.x=nextX;
@@ -200,6 +242,7 @@ export default function S01Showcase(props:Props){
       cancelAnimationFrame(frame);resize.disconnect();orbit.dispose();tools.current=null;held.current.clear();
       canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);
       canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);
+      canvas.removeEventListener('wheel',zoom);
       canvas.removeEventListener('keydown',keydown);window.removeEventListener('keyup',keyup);
       canvas.removeEventListener('blur',blur);window.removeEventListener('blur',blur);canvas.removeEventListener('webglcontextlost',lost);
       destroyScene(scene,renderer);
@@ -212,10 +255,12 @@ export default function S01Showcase(props:Props){
     {props.cameraMode==='cutaway'&&<><span className="s01-map-label" ref={drawLabel}>出矿点</span><span className="s01-map-label" ref={haulLabel}>溜井受矿口</span></>}
     <div className="s01-caption"><strong>S-01 <span>−240 m</span></strong><small>{stageLabels[stope.stage]} · {props.running?'模拟运行中':'模拟已暂停'}</small></div>
     {props.cameraMode==='inside'?<div className="s01-inside-controls">
-      <div className="s01-stations"><button type="button" onClick={()=>tools.current?.station(false)}>出矿点</button><button type="button" onClick={()=>tools.current?.station(true)}>装车湾</button></div>
-      <span>拖动环视 · WASD 行走 · ← → 转身</span>
-      <div className="s01-walk">{([['left','左移'],['forward','前进'],['back','后退'],['right','右移']] as const).map(([dir,label])=>
-        <button key={dir} type="button" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);held.current.add(dir);}} onPointerUp={()=>held.current.delete(dir)} onPointerCancel={()=>held.current.delete(dir)} onLostPointerCapture={()=>held.current.delete(dir)} aria-label={label}>{label}</button>)}</div>
+      <div className="s01-stations" role="group" aria-label="巷内观察位置">{(['drawpoint','bay','loading'] as const).map(id=>
+        <button type="button" key={id} aria-pressed={station===id} onClick={()=>tools.current?.station(id)}>
+          {{drawpoint:'出矿点',bay:'装车湾',loading:'装载近景'}[id]}</button>)}</div>
+      <span>{station==='loading'?'拖动环视 · 滚轮变焦':'拖动环视 · WASD 行走 · ← → 转身'}</span>
+      {station!=='loading'&&<div className="s01-walk">{([['left','左移'],['forward','前进'],['back','后退'],['right','右移']] as const).map(([dir,label])=>
+        <button key={dir} type="button" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);held.current.add(dir);}} onPointerUp={()=>held.current.delete(dir)} onPointerCancel={()=>held.current.delete(dir)} onLostPointerCapture={()=>held.current.delete(dir)} aria-label={label}>{label}</button>)}</div>}
     </div>:<div className="s01-hint">拖动旋转 · 滚轮缩放</div>}
   </div>;
 }

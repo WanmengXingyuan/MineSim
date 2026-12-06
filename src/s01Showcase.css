@@ -13,6 +13,8 @@
 .s01-stations,.s01-walk{display:flex;gap:3px;pointer-events:auto}
 .s01-inside-controls button{font-size:12px;background:#202a2bea;color:#f4ead3;border:1px solid #6c7168;border-radius:3px;padding:5px 8px;touch-action:none}
 .s01-walk{margin-left:auto}
+.s01-stations button[aria-pressed="true"]{background:#38564d;border-color:#94bdab;color:#fff}
+.s01-caption{background:linear-gradient(90deg,#0b1519cc,#0b151900);padding:4px 20px 4px 9px}
 .s01-map-label{position:absolute;visibility:hidden;z-index:1;pointer-events:none;transform:translate(-50%,15px);font-size:12px;color:#deebe9;border:1px solid #55716d;background:#152527e6;border-radius:3px;padding:2px 6px;white-space:nowrap}
 .s01-map-label:before{content:"";position:absolute;bottom:100%;left:50%;height:16px;width:1px;background:#b9d4c5}
 .s01-error{height:100%;overflow:auto;overscroll-behavior:contain;background:#26323a;color:#e2e6dd}

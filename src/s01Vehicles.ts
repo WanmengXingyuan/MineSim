@@ -1,9 +1,12 @@
 import * as THREE from 'three';
+import { vehicleOreHeap } from './s01VehicleOre';
+import { createFleetTrim, createLiftCylinders, finishFleetPaint, tireCasing } from './s01FleetFinish';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Stope } from './engine';
 import mine from './data/mine.json';
 import { S01_LAYOUT } from './s01Layout';
-import { loaderPose, smoothStep as smooth } from './s01Route';
+import { LOADER_ROUTE, loaderPose, smoothStep as smooth } from './s01Route';
+import { dischargeFractions, dumpAngle, FALL_TIME, releaseTime } from './s01Discharge';
 
 // Coordinates within a vehicle: the nose points along +X, the axle along Z.
 // The loader and truck use the actual cargo on the respective carrier in the engine.
@@ -81,23 +84,6 @@ function vessel(parent: Group, sections: BedSection[], rim: SidePoint[], steel: 
   }
 }
 
-function oreHeap(parent: Group, length: number, width: number, height: number, material: Material, at: V3) {
-  const heap = group(parent,at);
-  // Ellipsoidal rows interlock, including along the lip. Scaling height visualises the actual load.
-  for (let ix=0; ix<6; ix++) {
-    for (let iz=0; iz<4; iz++) {
-      const seed = ix*17+iz*7;
-      const u = (ix+.5)/6-.5, v=(iz+.5)/4-.5;
-      const dome = Math.max(.14,1-2.8*u*u-2.4*v*v);
-      const stone=part(heap,new THREE.DodecahedronGeometry(1),material,
-        u*length,height*dome*.46,v*width);
-      stone.scale.set(length/9.2,height*(.3+.28*dome),width/6.4);
-      stone.rotation.set(.21*Math.sin(seed),seed*.91,.17*Math.cos(seed));
-    }
-  }
-  return heap;
-}
-
 // Batch rigid geometry per material, keeping wheels, articulation joint, boom and bed as separate nodes.
 function batchRigid(parent: Group) {
   const buckets=new Map<THREE.Material, THREE.BufferGeometry[]>();
@@ -121,6 +107,7 @@ function batchRigid(parent: Group) {
     const mesh = new THREE.Mesh(merged,material);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    if (material.transparent) mesh.castShadow=false;
     parent.add(mesh);
   }
 }
@@ -130,8 +117,10 @@ export function createS01Vehicles() {
   root.name = 'S-01 · 出矿设备';
   const yellow=coat(0xe4a83c), ochre=coat(0xa96c26), dark=coat(0x233036),
     steel=coat(0x747e82,.6,.52), rubber=coat(0x272c30,.97,.03),
-    tread=coat(0x383c3e,.97,.03), glass=coat(0x45707b,.29,.36),
-    rock=coat(0xaa774e,.97,.06), rail=coat(0xdfb54e,.64,.22);
+    tread=coat(0x383c3e,.97,.03),
+    rock=coat(0x807567,.97,.06), rail=coat(0xdfb54e,.64,.22);
+  rubber.flatShading=false;
+  steel.flatShading=false;
   const lining=coat(0x6b7072,.8,.36);
   lining.side=THREE.DoubleSide;
   const lamp=coat(0xffeab3,.35);
@@ -143,7 +132,7 @@ export function createS01Vehicles() {
     const pair: Group[]=[];
     for (const sign of [-1,1]) {
       const wheel=group(parent,[center,radius,sign*track/2]); pair.push(wheel);
-      const tire=part(wheel,new THREE.CylinderGeometry(radius*.96,radius*.96,thickness,18),rubber);
+      const tire=part(wheel,tireCasing(radius,thickness),rubber);
       tire.rotation.x=Math.PI/2;
       const hub=part(wheel,new THREE.CylinderGeometry(radius*.49,radius*.49,thickness+.045,12),ochre);
       hub.rotation.x=Math.PI/2;
@@ -165,19 +154,7 @@ export function createS01Vehicles() {
     return pair;
   }
 
-  function cab(parent: Group, x: number, y: number, z: number, width: number, length: number, height: number) {
-    const cabin=group(parent,[x,y,z]);
-    box(cabin,[length,.29,width],[0,.14,0],ochre);
-    box(cabin,[length*.92,height-.28,width*.88],[0,height/2,0],glass);
-    for(const sx of [-1,1]) for (const sz of [-1,1]) {
-      rod(cabin,[sx*length*.44,.25,sz*width*.44],[sx*length*.44,height,sz*width*.44],.065,dark);
-    }
-    box(cabin,[length+.15,.12,width+.12],[0,height+.025,0],yellow);
-    // ROPS side post, window divider, handle, and the entrance step.
-    box(cabin,[.055,height-.25,.07],[-length*.12,height*.57,width*.47],dark);
-    box(cabin,[.22,.05,.05],[-length*.22,.37,width*.51],rail);
-    box(cabin,[length*.54,.09,.27],[-length*.1,-.12,width*.59],steel);
-  }
+  const { cab, panels } = createFleetTrim();
 
   const loader=group(root), front=group(loader);
   loader.name='铲运机'; front.name='铰接前车架';
@@ -199,19 +176,18 @@ export function createS01Vehicles() {
   }
   part(front,new THREE.CylinderGeometry(.19,.19,.75,12),steel,.02,1.18,0);
   const loaderWheels=[...wheels(loader,-2.32,.70,1.85,.48),...wheels(front,1.34,.70,1.85,.48)];
-  const boom=group(front,[.70,1.32,0]);
-  const boomLength=2.78;
+  const boom=group(front,[.70,1.35,0]); boom.name='举升臂';
+  const boomLength=4.10;
   for(const side of [-1,1]){
-    chassis(boom,[[-.15,-.12],[.1,.22],[1.44,.2],[boomLength,.08],[boomLength,-.11],[1.32,-.08]],.14,yellow,[0,0,side*.54]);
-    rod(boom,[.12,.13,side*.42],[1.93,.36,side*.42],.075,steel);
+    chassis(boom,[[-.15,-.12],[.1,.22],[1.74,.24],[boomLength,.08],[boomLength,-.11],[1.66,-.09]],.14,yellow,[0,0,side*.54]);
   }
   box(boom,[.2,.15,1.23],[1.13,.10,0],dark);
-  const bucket=group(boom,[boomLength,0,0]);
+  const bucket=group(boom,[boomLength,0,0]); bucket.name='铲斗钢壳';
   vessel(bucket,[[-.27,.71,1.10],[-.33,.12,1.10],[.12,-.19,1.10],[1.25,-.18,1.10]],[[.64,.2],[-.15,.69]],lining,ochre);
   for (let i=0;i<6;i++){
     chassis(bucket,[[1.05,-.18],[1.06,-.06],[1.47,-.16],[1.49,-.2]],.15,steel,[0,0,-.91+i*.362]);
   }
-  const bucketOre=oreHeap(bucket,1.10,1.88,.53,rock,[.31,.03,0]);
+  const bucketOre=vehicleOreHeap(bucket,1.10,1.88,.53,rock,[.31,.03,0]);
 
   const truck=group(root);
   truck.name='地下运矿车';
@@ -235,9 +211,47 @@ export function createS01Vehicles() {
     }
     rod(bed,[.23,1.07,side*1.16],[3.78,1.34,side*1.16],.07,yellow);
   }
-  const truckOre=oreHeap(bed,3.35,1.92,1.74,rock,[2.08,.15,0]);
+  const truckOre=vehicleOreHeap(bed,3.35,1.92,1.74,rock,[2.08,.15,0]);
+  bed.name='货厢'; truckOre.name='车厢矿堆'; bucketOre.name='斗内矿石';
   truck.rotation.y=Math.PI;
+  panels(loader,truck);
   batchRigid(root);
+  finishFleetPaint(root,[yellow,ochre,lining,steel]);
+  const updateHydraulics=createLiftCylinders(front,boom);
+
+  const parcels = 32;
+  const stream = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),rock,parcels);
+  stream.name='卸斗矿流'; stream.count=0; stream.castShadow=true;
+  stream.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stream.frustumCulled=false; root.add(stream);
+  const particle=new THREE.Object3D(), lip=new THREE.Vector3(), pinFrame=new THREE.Matrix4();
+  const axle=new THREE.Vector3(0,0,1);
+  function updateStream(progress: number, bucketTonnes: number, bedTonnes: number) {
+    stream.count=0;
+    if (bucketTonnes<=0) return;
+    boom.updateWorldMatrix(true,false);
+    pinFrame.copy(root.matrixWorld).invert().multiply(boom.matrixWorld);
+    const sizeFactor=Math.cbrt(bucketTonnes/bucketCapacity);
+    for(let i=0; i<parcels; i++){
+      const release=releaseTime((i+.5)/parcels), u=(progress-release)/FALL_TIME;
+      if(u<0 || u>=1)continue;
+      const lane=Math.sin(i*7.36)*.72, radius=.10+.045*(.5+.5*Math.sin(i*5.2));
+      // Sample the actual lip at this parcel's release angle, and keep its
+      // flight independent of the bucket's subsequent rotation.
+      lip.set(1.31,-.12,lane).applyAxisAngle(axle,dumpAngle(release)-boom.rotation.z);
+      lip.add(bucket.position).applyMatrix4(pinFrame);
+      const landingX=LOADER_ROUTE.truckLoadX+.43+.46*Math.sin(i*8.87);
+      const landingZ=layout.transferZ+lane*.62;
+      const loadAtLanding=bedTonnes+bucketTonnes*dischargeFractions(release+FALL_TIME).bed;
+      const crest=1.59*(loadAtLanding/truckCapacity)**.45*(1-.3*Math.abs(lane));
+      const landingY=1.66+crest;
+      particle.position.set(lerp(lip.x,landingX,u),lerp(lip.y,landingY,.20*u+.8*u*u),lerp(lip.z,landingZ,u));
+      particle.rotation.set(i*.5+u, i*1.3-u*2, u+i);
+      const r=sizeFactor*radius;
+      particle.scale.set(r,r*.75,r*.84); particle.updateMatrix();
+      stream.setMatrixAt(stream.count++,particle.matrix);
+    }
+    if(stream.count)stream.instanceMatrix.needsUpdate=true;
+  }
 
   function contactShadow(parent: Group, centerX: number, length: number, width: number, axles: number[], gauge: number) {
     const size = 64;
@@ -262,7 +276,7 @@ export function createS01Vehicles() {
     });
     const shadow=new THREE.Mesh(new THREE.PlaneGeometry(length,width),shade);
     shadow.rotation.x=-Math.PI/2;
-    shadow.position.set(centerX,.02,0); parent.add(shadow);
+    shadow.position.set(centerX,.063,0); parent.add(shadow);
   }
   contactShadow(truck,.28,8.0,3.3,[-1.83,2.29],2.12);
   contactShadow(loader,-1.70,4.5,2.96,[-2.32],1.85);
@@ -326,34 +340,41 @@ export function createS01Vehicles() {
     loader.position.set(pose.x, layout.floorY, pose.z);
     loader.rotation.y = pose.heading;
     front.rotation.y = pose.articulation;
-    let lift=-.40, curl=.12;
+    let lift=-.245, curl=.12;
     switch(cycle.phase) {
       case 'scoop':
-        lift=lerp(-.40,-.25,smooth((t-.52)/.48));
+        lift=lerp(-.245,-.14,smooth((t-.52)/.48));
         curl=lerp(-.05,.32,smooth((t-.28)/.72));
         break;
       case 'carry':
-        lift=lerp(-.25,.93,smooth((t-.45)/.50));
+        lift=lerp(-.14,1.00,smooth((t-.65)/.18));
         curl=.32;
         break;
       case 'tip':
-        lift=.93;
-        curl=lerp(.32,-1.28,smooth(t));
+        lift=1.00;
+        curl=dumpAngle(t);
         break;
       case 'return':
-        lift=lerp(.93,-.40,smooth(t/.65));
-        curl=lerp(-1.28,-.05,smooth(t/.48));
+        // Withdraw over the sill at full lift. Fold the bucket before the
+        // linkage comes down in the widened turning bay.
+        lift=lerp(1.00,-.245,smooth((t-.17)/.24));
+        curl=lerp(-.83,-.05,smooth(t/.17));
         break;
     }
     boom.rotation.z=lift;
     bucket.rotation.z=curl-lift;
-    bucketOre.visible=cycle.cargo>0;
-    bucketOre.scale.y=clamp(cycle.cargo/bucketCapacity,.04,1);
+    updateHydraulics();
+    const discharge=cycle.phase==='tip' ? dischargeFractions(t) : {bucket:1,bed:0};
+    const retained=cycle.cargo*discharge.bucket;
+    bucketOre.visible=retained>0;
+    bucketOre.scale.y=retained/bucketCapacity;
+    updateStream(t,cycle.phase==='tip'?cycle.cargo:0,st.truck.cargo);
     for(const wheel of loaderWheels) wheel.rotation.z=pose.rollingDistance/.70;
 
-    truck.position.set(lerp(0,layout.passX,st.truck.position),layout.floorY,layout.transferZ);
-    truckOre.visible=st.truck.cargo>0;
-    const payload=clamp(st.truck.cargo/truckCapacity,0,1);
+    truck.position.set(lerp(LOADER_ROUTE.truckLoadX,layout.passX,st.truck.position),layout.floorY,layout.transferZ);
+    const visualTruckTonnes=st.truck.cargo+cycle.cargo*discharge.bed;
+    truckOre.visible=visualTruckTonnes>0;
+    const payload=clamp(visualTruckTonnes/truckCapacity,0,1);
     // A part-load starts in the middle; both the base and the crest grow as
     // buckets accumulate. The three scale factors multiply to the load fraction.
     const spread=payload**.275;
@@ -361,7 +382,7 @@ export function createS01Vehicles() {
     // The engine books unloading on arrival. Keep the bed low along the haul;
     // at a full bin the truck holds its ore rather than pouring an unbooked load.
     bed.rotation.z=st.truck.cargo===0 ? .63*smooth((st.truck.position-.90)/.10) : 0;
-    for(const wheel of truckWheels) wheel.rotation.z=-Math.abs(layout.passX)*st.truck.position/.83;
+    for(const wheel of truckWheels) wheel.rotation.z=(layout.passX-LOADER_ROUTE.truckLoadX)*st.truck.position/.83;
   }
   return {group:root,update};
 }

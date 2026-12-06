@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { S01_LAYOUT as L } from './s01Layout';
+import { fracturedStoneTexture, rockSurface } from './s01Materials';
 
 const clamp = T.MathUtils.clamp;
 const mix = T.MathUtils.lerp;
@@ -19,29 +20,7 @@ export function sequence(seed:number){
   let state=seed>>>0;
   return ()=>{state=(Math.imul(1664525,state)+1013904223)>>>0;return state/4294967296;};
 }
-export function stoneTexture(){
-  const c=document.createElement('canvas');c.width=c.height=256;
-  const ctx=c.getContext('2d')!;
-  const pixels=ctx.createImageData(256,256),rand=sequence(317);
-  function tiledNoise(i:number,j:number,frequency:number){
-    const x=i*frequency/256,y=j*frequency/256,ix=Math.floor(x),iy=Math.floor(y);
-    const u=x-ix,v=y-iy;
-    return mix(mix(hash(ix%frequency,iy%frequency,12),hash((ix+1)%frequency,iy%frequency,12),u),
-      mix(hash(ix%frequency,(iy+1)%frequency,12),hash((ix+1)%frequency,(iy+1)%frequency,12),u),v);
-  }
-  for(let j=0;j<256;j++)for(let i=0;i<256;i++){
-    const large=tiledNoise(i,j,5),medium=tiledNoise(i,j,17),fine=tiledNoise(i,j,53),grit=rand();
-    const value=144+42*large+37*medium+23*fine+25*grit+(grit>.981?22:0);
-    const k=(j*256+i)*4;pixels.data[k]=value;pixels.data[k+1]=value*1.007;pixels.data[k+2]=value*1.016;pixels.data[k+3]=255;
-  }
-  ctx.putImageData(pixels,0,0);
-  for(let f=0;f<16;f++){
-    let x=rand()*256,y=rand()*256,angle=rand()*Math.PI*2;
-    ctx.strokeStyle='rgba(42,53,60,.30)';ctx.lineWidth=.55+rand()*.76;ctx.beginPath();ctx.moveTo(x,y);
-    for(let k=0;k<8;k++){angle+=(rand()-.5)*1.23;const length=2+rand()*5.6;x+=Math.cos(angle)*length;y+=Math.sin(angle)*length;ctx.lineTo(x,y);}ctx.stroke();
-  }
-  const map=new T.CanvasTexture(c);map.wrapS=map.wrapT=T.RepeatWrapping;map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;return map;
-}
+export const stoneTexture = fracturedStoneTexture;
 
 const upperSlope=L.upperOreZ/L.upperY;
 export function sectionAt(y:number) {
@@ -76,25 +55,26 @@ function density(x:number,y:number,z:number,cut:boolean){
   const outer=Math.min(tower,wing);
   const open=cavity(x,y,z);
   const preserveFloor=clamp(y/1.1,0,1);
-  let solid=Math.max(outer,-open+rough*preserveFloor);
-  if(cut){
-    // Remove the observer-facing half above the sill. Rebuilding the iso-surface
-    // produces a visible, continuous cut face rather than open back-facing polygons.
-    solid=Math.max(solid,Math.min(x-0.6,y-.36),Math.min(z-(L.transferZ+.6),y-.36));
-  }
-  return solid;
+  const gallery=-open+rough*preserveFloor;
+  // The indoor gallery is surrounded by rock. Clipping it to the display specimen
+  // would leave less than one sampling cell of wall at some corners.
+  if(!cut)return gallery;
+  return Math.max(outer,gallery,Math.min(x-0.6,y-.36),Math.min(z-(L.transferZ+.6),y-.36));
 }
 const tet=[[0,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
 const corner=[[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]];
-const base=new T.Color('#465563'), light=new T.Color('#899499'), rust=new T.Color('#8d7561'), seam=new T.Color('#485159');
-function rockColor(x:number,y:number,z:number){
-  const coarse=noise(x*.20,y*.23,z*.16);
-  const grain=noise(x*.82+.7,y*.63,z*.57);
-  const shear=noise(x*.15,y*.37+z*.17+coarse*.8,z*.11);
-  const c=base.clone().lerp(light,clamp(.14+.56*coarse+.25*grain,0,.82));
-  c.lerp(rust,clamp((shear-.66)*1.35,0,.33));
-  c.lerp(seam,clamp((.25-grain)*1.34,0,.34));
-  return c.multiplyScalar(.77+.40*grain);
+const base=new T.Color('#505d60'), light=new T.Color('#919893'), rust=new T.Color('#9a7656'), seam=new T.Color('#41494a');
+function rockColor(x:number,y:number,z:number) {
+  const broad=noise(x*.14,y*.21,z*.16);
+  const grain=noise(x*.87,y*.68,z*.58);
+  // A discontinuous, oblique alteration band crosses several galleries and stays fixed in space.
+  const contact=y*.68-z*.24+x*.12+1.6*broad+grain*.28;
+  const vein=Math.exp(-Math.abs(contact-2.1)*3.1)*(.25+.65*broad);
+  const stain=clamp((noise(x*.16+.65,y*.17,z*.23)-.56)*2.6,0,.68);
+  const c=base.clone().lerp(light,.15+.46*broad+.16*grain+.20*vein);
+  c.lerp(rust,stain*(.35+.50*grain));
+  c.lerp(seam,clamp((.27-grain)*1.34,0,.28));
+  return c.multiplyScalar(.83+.30*grain);
 }
 export function rockShell(cut:boolean,map:T.Texture) {
   const step=.88,nx=77,ny=48,nz=49;
@@ -103,46 +83,64 @@ export function rockShell(cut:boolean,map:T.Texture) {
   const id=(x:number,y:number,z:number)=>x+nx*(y+ny*z);
   for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++)
     vals[id(x,y,z)]=density(origin.x+step*x,origin.y+step*y,origin.z+step*z,cut);
-  const verts:number[]=[],tints:number[]=[],uv:number[]=[];
-  const points=Array.from({length:8},()=>new T.Vector3());
-  const values=new Array<number>(8);
-  const normal=new T.Vector3(),ab=new T.Vector3(),ac=new T.Vector3(),toward=new T.Vector3();
-  function face(a:T.Vector3,b:T.Vector3,c:T.Vector3,inside:T.Vector3){
-    normal.crossVectors(ab.subVectors(b,a),ac.subVectors(c,a));
-    if(normal.lengthSq()<1e-12)return;
-    if(normal.dot(toward.subVectors(inside,a))>0){[b,c]=[c,b];normal.negate();}
-    const ax=Math.abs(normal.x),ay=Math.abs(normal.y),az=Math.abs(normal.z);
-    const col=rockColor((a.x+b.x+c.x)/3,(a.y+b.y+c.y)/3,(a.z+b.z+c.z)/3);
-    for(const v of [a,b,c]){
-      verts.push(v.x,v.y,v.z);tints.push(col.r,col.g,col.b);
-      if(ax>ay&&ax>az)uv.push(v.z*.34,v.y*.34);
-      else if(ay>az)uv.push(v.x*.34,v.z*.34);
-      else uv.push(v.x*.34,v.y*.34);
+
+  // Share vertices reached by neighbouring tetrahedra. The gradient of the sampled
+  // rock/air boundary supplies smooth, consistent normals on arches and rounded shoulders.
+  const positions:number[]=[],colors:number[]=[],normals:number[]=[],uv:number[]=[],triangles:number[]=[];
+  const edgeVertices=new Map<number,number>();
+  const cornerIDs=new Array<number>(8);
+  const point=new T.Vector3(),edgeAB=new T.Vector3(),edgeAC=new T.Vector3(),faceNormal=new T.Vector3(),out=new T.Vector3();
+  const numCells=vals.length;
+  function edgeVertex(a:number,b:number) {
+    const lo=Math.min(a,b),hi=Math.max(a,b),key=lo*numCells+hi;
+    const known=edgeVertices.get(key);if(known!==undefined)return known;
+    const f=vals[a]/(vals[a]-vals[b]);
+    const ax=a%nx,ay=Math.floor(a/nx)%ny,az=Math.floor(a/(nx*ny));
+    const bx=b%nx,by=Math.floor(b/nx)%ny,bz=Math.floor(b/(nx*ny));
+    const px=origin.x+step*mix(ax,bx,f),py=origin.y+step*mix(ay,by,f),pz=origin.z+step*mix(az,bz,f);
+    function derivative(i:number,offset:number) {
+      // The sampled terrain is bounded away from the outer grid.
+      return vals[i+offset]-vals[i-offset];
     }
+    point.set(mix(derivative(a,1),derivative(b,1),f),mix(derivative(a,nx),derivative(b,nx),f),
+      mix(derivative(a,nx*ny),derivative(b,nx*ny),f)).normalize();
+    const tint=rockColor(px,py,pz);
+    const index=positions.length/3;
+    positions.push(px,py,pz);normals.push(point.x,point.y,point.z);colors.push(tint.r,tint.g,tint.b);
+    // Three.js uses map UVs to enable its standard texture pipeline. The shader samples 3D projections.
+    uv.push(px*.44,pz*.44);edgeVertices.set(key,index);return index;
   }
-  function point(i:number,j:number){const t=values[i]/(values[i]-values[j]);return points[i].clone().lerp(points[j],t);}
+  const aPos=new T.Vector3(),bPos=new T.Vector3(),cPos=new T.Vector3();
+  function face(a:number,b:number,c:number) {
+    aPos.fromArray(positions,a*3);bPos.fromArray(positions,b*3);cPos.fromArray(positions,c*3);
+    faceNormal.crossVectors(edgeAB.subVectors(bPos,aPos),edgeAC.subVectors(cPos,aPos));
+    if(faceNormal.lengthSq()<1e-14)return;
+    out.fromArray(normals,a*3).add(point.fromArray(normals,b*3)).add(point.fromArray(normals,c*3));
+    if(faceNormal.dot(out)<0)triangles.push(a,c,b);
+    else triangles.push(a,b,c);
+  }
   for(let z=0;z<nz-1;z++)for(let y=0;y<ny-1;y++)for(let x=0;x<nx-1;x++){
-    let neg=0;
-    for(let i=0;i<8;i++){const [dx,dy,dz]=corner[i];values[i]=vals[id(x+dx,y+dy,z+dz)];if(values[i]<0)neg++;}
-    if(neg===0||neg===8)continue;
-    corner.forEach(([dx,dy,dz],i)=>points[i].set(origin.x+(x+dx)*step,origin.y+(y+dy)*step,origin.z+(z+dz)*step));
+    let insideCount=0;
+    for(let i=0;i<8;i++){const [dx,dy,dz]=corner[i];cornerIDs[i]=id(x+dx,y+dy,z+dz);if(vals[cornerIDs[i]]<0)insideCount++;}
+    if(!insideCount||insideCount===8)continue;
     for(const t of tet){
-      const inV=t.filter(i=>values[i]<0),out=t.filter(i=>values[i]>=0);
-      if(!inV.length||!out.length)continue;
-      const inside=points[inV[0]];
-      if(inV.length===2){
-        const a=point(inV[0],out[0]),b=point(inV[0],out[1]),c=point(inV[1],out[0]),d=point(inV[1],out[1]);
-        face(a,b,c,inside);face(b,d,c,inside);
+      const inside=t.filter(i=>vals[cornerIDs[i]]<0),outside=t.filter(i=>vals[cornerIDs[i]]>=0);
+      if(!inside.length||!outside.length)continue;
+      const edge=(i:number,j:number)=>edgeVertex(cornerIDs[i],cornerIDs[j]);
+      if(inside.length===2){
+        const a=edge(inside[0],outside[0]),b=edge(inside[0],outside[1]);
+        const c=edge(inside[1],outside[0]),d=edge(inside[1],outside[1]);face(a,b,c);face(b,d,c);
       }else{
-        const one=inV.length===1?inV:out,three=inV.length===1?out:inV;
-        face(point(one[0],three[0]),point(one[0],three[1]),point(one[0],three[2]),inside);
+        const one=inside.length===1?inside:outside,three=inside.length===1?outside:inside;
+        face(edge(one[0],three[0]),edge(one[0],three[1]),edge(one[0],three[2]));
       }
     }
   }
   const geo=new T.BufferGeometry();
-  geo.setAttribute('position',new T.Float32BufferAttribute(verts,3));
-  geo.setAttribute('color',new T.Float32BufferAttribute(tints,3));
-  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.computeVertexNormals();
-  const mesh=new T.Mesh(geo,new T.MeshStandardMaterial({map,vertexColors:true,roughness:.9,metalness:.04}));
+  geo.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
+  geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(triangles);
+  const mesh=new T.Mesh(geo,rockSurface(map));
   mesh.receiveShadow=true;mesh.castShadow=true;return mesh;
 }

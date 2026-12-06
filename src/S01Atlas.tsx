@@ -1,10 +1,12 @@
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { mine, passInventory, stageLabels, type State } from './engine';
-import { S01_LAYOUT as g, TIP } from './s01Layout';
+import { BREAKER, S01_LAYOUT as g, TIP } from './s01Layout';
 import { LOADER_ROUTE, loaderPose } from './s01Route';
 import { truckRoutePose } from './s01TruckRoute';
 import { truckBedAngle } from './truckDumpMotion';
+import { BOULDER, breakerPose } from './s01BreakerPose';
+import { breakerStatus } from './breakerLabels';
 import './atlas.css';
 
 type Stope = State['stopes'][number];
@@ -23,8 +25,8 @@ function Note({x,y,title,leader,anchor='start'}:{
 
 function Paper({title,summary,children}:{title:string;summary:string;children:(id:string)=>ReactNode}) {
   const id=useId().replace(/[^a-zA-Z0-9_-]/g,'');
-  return <svg className="s01a-paper" viewBox="0 0 560 340" role="img" aria-label={title}>
-    <title>{title}</title><desc>{summary}</desc>
+  return <svg className="s01a-paper" viewBox="0 0 560 340" role="img" aria-label={title} aria-describedby={id+'-description'}>
+    <title>{title}</title><desc id={id+'-description'}>{summary}</desc>
     <defs>
       <pattern id={id+'-grid'} width="28" height="28" patternUnits="userSpaceOnUse"><path d="M0 0H28M0 0V28" fill="none" stroke="#34505b" strokeWidth=".55"/></pattern>
       <pattern id={id+'-ore'} width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(26)"><rect width="8" height="8" fill="#654c35"/><line x1="0" y1="0" x2="0" y2="8" stroke="#ac8251" strokeWidth="2"/></pattern>
@@ -49,7 +51,7 @@ function Arrow({x,y,rotation,color}:{x:number;y:number;rotation:number;color:str
   return <path transform={`translate(${x} ${y}) rotate(${rotation})`} d="m-5-4 8 4-8 4" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>;
 }
 
-function PlanDrawing({st}:{st:Stope}) {
+function PlanDrawing({st,grizzly}:{st:Stope;grizzly:State['grizzly']}) {
   const scale=5.2, xp=(x:number)=>355+x*scale, zp=(z:number)=>61+(z-g.drawZ)*scale;
   const x=xp(0), y=zp(g.drawZ), z=zp(g.transferZ), pass=xp(TIP.x);
   const halfCross=g.crosscutWidth/2, nearRail=g.transferZ-g.haulWidth/2, farRail=g.transferZ+g.haulWidth/2;
@@ -86,6 +88,8 @@ function PlanDrawing({st}:{st:Stope}) {
       <Station x={x} y={y}/><Station x={handover} y={z}/>
       <rect x={xp(TIP.x-TIP.halfWidth)} y={zp(TIP.edgeZ)} width={2*scale*TIP.halfWidth} height={scale*(TIP.farZ-TIP.edgeZ)} fill="#09181e" stroke="#c4aba0"/>
       {Array.from({length:9},(_,i)=><line key={i} x1={xp(TIP.x+TIP.firstBarX+i*TIP.barPitch)} x2={xp(TIP.x+TIP.firstBarX+i*TIP.barPitch)} y1={zp(TIP.edgeZ)} y2={zp(TIP.farZ)} stroke="#9eacaa" strokeWidth=".9"/>)}
+      <circle cx={xp(TIP.x+BREAKER.pedestalX)} cy={zp(TIP.edgeZ+BREAKER.pedestalZ)} r="3.3" fill="#778e94" stroke="#d0dddc"/>
+      {grizzly.oversize>0&&<path transform={`translate(${xp(TIP.x+BREAKER.boulderX)} ${zp(TIP.edgeZ+BREAKER.boulderZ)})`} d="m-4 1 1-4 4-1 3 3-2 4-4 1Z" fill="#d8a46a" stroke="#715236"/>}
       {active&&<>
         <g transform={`translate(${xp(loader.x)} ${zp(loader.z)}) rotate(${markerAngle})`}>
           <rect x="-4" y="-7" width="8" height="15" rx="2" fill={tone.lhd} stroke="#102a27" strokeWidth="1.5"/>
@@ -97,7 +101,7 @@ function PlanDrawing({st}:{st:Stope}) {
       <Note x={x+31} y={y-13} title="出矿点" leader={`M ${x+3} ${y-2} l14 -15 h8`}/>
       <Note x={x-57} y={(z+y)/2-5} anchor="end" title="穿脉出矿巷" leader={`M ${x-21} ${(z+y)/2+2} h-28`}/>
       <Note x={pass-28} y={zp(TIP.edgeZ)-18} anchor="end" title="卸矿支巷" leader={`M ${pass-6} ${zp(35)} h-16`}/>
-      <Note x={pass+35} y={zp(TIP.farZ)+4} title="溜井格筛" leader={`M ${pass+9} ${zp(41)} l12 8 h10`}/>
+      <Note x={pass+35} y={zp(TIP.farZ)+4} title={grizzly.oversize>0?'格筛 · 有大块':'溜井格筛'} leader={`M ${pass+9} ${zp(41)} l12 8 h10`}/>
       <Note x={xp(11)} y={zp(11)} title="装车硐室" leader={`M ${xp(8)} ${zp(bayLip)} l9 -20 h6`}/>
       <Note x={x+31} y={z+54} title="装车交接处" leader={`M ${handover+4} ${z+6} l32 25 h14 v15`}/>
       <text x={(x+pass)/2} y={z-32} textAnchor="middle" className="s01a-note">下盘运输巷</text>
@@ -148,18 +152,45 @@ function SectionDrawing({st}:{st:Stope}) {
   </Paper>;
 }
 
+function BreakerProjection({grizzly}:{grizzly:State['grizzly']}) {
+  const {phase, progress}=grizzly;
+  const pose=breakerPose(phase,progress);
+  const screenX=(z:number)=>240+87*z/(TIP.farZ-TIP.edgeZ);
+  const screenY=(y:number)=>135+12*y/TIP.grizzlyY;
+  const pinX=screenX(BREAKER.pedestalZ), pinY=screenY(pose.pinY);
+  const elbowX=screenX(pose.elbowZ), elbowY=screenY(pose.elbowY);
+  const wristX=screenX(pose.z), wristY=screenY(pose.wristY);
+  const tipY=screenY(pose.y);
+  return <g strokeLinejoin="round">
+    <path d={`M${pinX-10} 135v-8h4v-15l6-8 6 8v15h5v8Z`} fill="#73878a" stroke="#b6c6c2" strokeWidth="1.5"/>
+    <path d={`M${pinX} ${pinY}L${elbowX} ${elbowY}L${wristX} ${wristY}`} fill="none" stroke="#6a5939" strokeWidth="7"/>
+    <path d={`M${pinX} ${pinY}L${elbowX} ${elbowY}L${wristX} ${wristY}`} fill="none" stroke="#d6b675" strokeWidth="4"/>
+    <path d={`M${wristX} ${wristY}V${tipY}`} fill="none" stroke="#d9e2da" strokeWidth="2"/>
+    <path d={`M${wristX} ${wristY}v${(tipY-wristY)*.7}`} fill="none" stroke="#8ba3a4" strokeWidth="6"/>
+    <circle cx={pinX} cy={pinY} r="3" fill="#536a6c" stroke="#cfb780"/>
+    <circle cx={elbowX} cy={elbowY} r="3" fill="#536a6c" stroke="#cfb780"/>
+    {grizzly.oversize>0&&<g transform={`translate(${screenX(BOULDER.z)} ${screenY(TIP.grizzlyY+BOULDER.height)})`}>
+      <path d="m-13 18 1-10 7-7 10-1 9 6 1 11-7 3h-15Z" fill="#bc8b59" stroke="#e0b188" strokeWidth="1.5"/>
+      <path d="m-12 8 9 3 8-11m-8 11 3 9" stroke="#855e41" fill="none"/>
+      {phase==='breaking'&&progress>.35&&<path d="m0 1-2 5 3 4-2 8" fill="none" stroke="#674c39" strokeWidth="1.5"/>}
+    </g>}
+  </g>;
+}
+
 function TipSection({state,st}:{state:State;st:Stope}) {
   const u=st.unload, parked=st.truck.position===1;
   const angle=u?truckBedAngle(u.phase,u.progress)*180/Math.PI:0;
   const flowing=u?.phase==='pour' && u.progress>.15 && u.progress<.85;
   const format=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:2});
-  return <Paper title="卸矿站纵剖面" summary="侧看卸矿支巷。车轮在井沿前的实体地坪上，矿石进入格筛和井筒，再从下口放至矿仓。下部巷道按示意缩短。">
+  const grizzly=state.grizzly;
+  return <Paper title="卸矿站纵剖面" summary={`侧看卸矿支巷。筛侧碎石机${breakerStatus(state)}，筛上大块 ${format(grizzly.oversize)} 吨，溜井存矿 ${format(passInventory(state))} 吨，井底矿仓 ${format(state.bin)} 吨。下部巷道已缩短绘示。`}>
     {()=><>
       <Stamp x={17} y={25} text="纵剖 · 井筒缩短绘示"/>
       <path d="M20 135H239V153L265 187V238L258 253H242V292H20Z M328 135H540V292H472V230H410V215H301V187L328 153Z" fill="#344851" stroke="#71878c" strokeWidth="2"/>
       <path d="M20 135H239" stroke="#ccb791" strokeWidth="4"/>
       <path d="M232 135v-9h-4l-4 9Z" fill="#dfb15d"/>
       <path d="M240 147h87" stroke="#c7d4d0" strokeWidth="4" strokeDasharray="5 4"/>
+      <BreakerProjection grizzly={grizzly}/>
       <path d="M241 151l24 37v51m61-88-25 37v27" fill="none" stroke="#aababc" strokeWidth="3"/>
       <path d="M258 219l47-7m-47 13 47-7" stroke="#91a4a2" strokeWidth="1.6"/>
       <path d="M265 239l45 18 69 4 22 18m-99-64 21 21 67 5 28 20" fill="none" stroke="#8da9af" strokeWidth="3"/>
@@ -179,12 +210,14 @@ function TipSection({state,st}:{state:State;st:Stope}) {
       {flowing&&<path d="M230 104q12 7 22 38" fill="none" stroke="#d4a370" strokeWidth="3" strokeDasharray="3 3"/>}
       <Note x={50} y={157} title="实体地坪" leader="M112 147l10-10"/>
       <Note x={150} y={184} title="车挡" leader="M190 176l38-33 1-16"/>
+      <Note x={351} y={66} title="固定式碎石机" leader="M344 64h-30l-28 37"/>
       <Note x={351} y={103} title="受矿格筛" leader="M344 105l-31 31-13 10"/>
       <Note x={337} y={183} title="溜井井筒" leader="M332 179l-16 5-13 12"/>
       <Note x={145} y={263} title="下口放矿" leader="M221 259l36-9 12-9"/>
       <Note x={435} y={219} title="井底矿仓" leader="M451 224l-8 17-10 20"/>
-      <Stamp x={20} y={322} text={`溜井存矿 ${format(passInventory(state))} t`}/>
-      <Stamp x={525} y={322} side="end" text={`井底矿仓 ${format(state.bin)} t`}/>
+      <Stamp x={20} y={322} text={`筛上大块 ${format(grizzly.oversize)} t`}/>
+      <Stamp x={277} y={322} side="middle" text={`溜井存矿 ${format(passInventory(state))} t`}/>
+      <Stamp x={540} y={322} side="end" text={`井底矿仓 ${format(state.bin)} t`}/>
     </>}
   </Paper>;
 }
@@ -201,11 +234,11 @@ export default function S01Atlas({state}:{state:State}) {
     </div>
     <div className="s01a-pair" data-plate={plate}>
       {plate!=='tip'&&<>
-        <figure className="s01a-plan"><figcaption>下部运输平面</figcaption><PlanDrawing st={st}/></figure>
+        <figure className="s01a-plan"><figcaption>下部运输平面</figcaption><PlanDrawing st={st} grizzly={state.grizzly}/></figure>
         <figure className="s01a-section"><figcaption>A—A′ 采场剖面</figcaption><SectionDrawing st={st}/></figure>
       </>}
-      {plate==='tip'&&<figure><figcaption>支巷尽头 · 受矿和放矿</figcaption><TipSection state={state} st={st}/></figure>}
+      {plate==='tip'&&<figure><figcaption>卸矿支巷纵剖 · 碎石机{breakerStatus(state)}</figcaption><TipSection state={state} st={st}/></figure>}
     </div>
-    <p className="s01a-foot">{plate==='tip'?'车尾朝向井口卸料。格筛限制入井块度，矿石经井筒暂存，再由下口放至井底矿仓。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
+    <p className="s01a-foot">{plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
   </section>;
 }

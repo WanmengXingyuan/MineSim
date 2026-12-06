@@ -3,12 +3,13 @@ import MineView from './MineView';
 import S01Showcase from './S01Showcase';
 import S01Atlas from './S01Atlas';
 import { truckRoutePose } from './s01TruckRoute';
-import { advanceLessonClock, firstTruckLoaded, nextUnloading, nextTruckUnloading } from './lesson';
+import { advanceLessonClock, firstTruckLoaded, nextUnloading, nextTruckUnloading, nextGrizzlyBreaking } from './lesson';
 import { createPlaybackClock } from './playbackClock';
 import StopeSection from './StopeSection';
 import { createMuckingLesson } from './lesson';
 import { act, availableAction, blockReason, clearance, deliveredToPass, initialState, jobBlocked, mine, parseSave, passInventory, stageLabels, tick, toggleSystem, truckDischargeLabel, actionLabels } from './engine';
 import type { State, Stage } from './engine';
+import { breakerStatus } from './breakerLabels';
 
 type MineViewMode = 'overview' | 'focus' | 'section' | 'showcase';
 function workingStope(state: State) {
@@ -18,16 +19,16 @@ function selectOnRestore(state: State) {
   return workingStope(state)?.id ?? state.stopes.find(st => st.stage !== 'complete')?.id ?? state.stopes[0].id;
 }
 
-const STORAGE='minesim.ms01.v5';
+const STORAGE='minesim.ms01.v6';
 const fmt=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:2});
 const stamp=(n:number)=>`${String(Math.floor(n/60)).padStart(2,'0')}:${String(Math.floor(n%60)).padStart(2,'0')}`;
 const steps=['采准','凿岩','爆破','通风检查','出矿运输','胶结充填','养护','验收'];
 const stepIndex:Record<Stage,number>={planned:0,prepared:1,drilled:2,ventilating:3,ready:4,empty:5,curing:6,review:7,complete:8};
-const explanations:Record<Stage,string>={planned:'连通运输与作业通道，建立采场作业条件。开拓网络已预设，采准在当前采场内抽象演示。',prepared:'完成凿岩准备。首版以工序进度表达凿岩，不设置真实炮孔或装药参数。',drilled:'确认模拟撤人、警戒和作业区封闭后，触发一次抽象爆破，使原位矿石转为崩落矿石。',ventilating:'通风降低无量纲污染指数。达到演示阈值后仍需手动检查放行，计时结束不会自动获得作业许可。',ready:'矿车在卸矿支巷向格筛卸料。矿石进入溜井，再从下口放入井底仓，由箕斗提升。矿仓满时，溜井可以暂存来矿；溜井余量不足一车时，重车等候。',empty:'出矿完成后模拟封闭与胶结充填。充填不是把矿石变回来，而是用充填体占据采空区。',curing:'养护进度使用压缩教学时间。进度满后仍需验收，不能代表真实充填强度已经达标。',review:'确认本次模拟的充填与养护记录，完成验收后解锁下一采场。真实工程还需强度与现场条件验证。',complete:'本采场已完成完整循环。选择下一采场继续，或导出存档保留演示记录。'};
+const explanations:Record<Stage,string>={planned:'连通运输与作业通道，建立采场作业条件。开拓网络已预设，采准在当前采场内抽象演示。',prepared:'完成凿岩准备。首版以工序进度表达凿岩，不设置真实炮孔或装药参数。',drilled:'确认模拟撤人、警戒和作业区封闭后，触发一次抽象爆破，使原位矿石转为崩落矿石。',ventilating:'通风降低无量纲污染指数。达到演示阈值后仍需手动检查放行，计时结束不会自动获得作业许可。',ready:'矿车向格筛卸料。小块直接落入溜井，大块留在筛上。待车辆离开作业区，碎石机将大块破小过筛。井底矿仓接收溜井下口放出的矿石。',empty:'出矿完成后模拟封闭与胶结充填。充填不是把矿石变回来，而是用充填体占据采空区。',curing:'养护进度使用压缩教学时间。进度满后仍需验收，不能代表真实充填强度已经达标。',review:'确认本次模拟的充填与养护记录，完成验收后解锁下一采场。真实工程还需强度与现场条件验证。',complete:'本采场已完成完整循环。选择下一采场继续，或导出存档保留演示记录。'};
 function Icon({name,size=20}:{name:string;size?:number}){const paths:Record<string,string>={mountain:'M3 19 9 6l4 8 3-5 5 10H3Z M9 6l2 4H7',cube:'m12 3 9 5v8l-9 5-9-5V8l9-5Zm0 10 9-5M12 13 3 8m9 5v8',fan:'M12 12c-7-9 4-13 4-6 0 3-4 6-4 6Zm0 0c11-2 9 10 3 7-3-1-3-7-3-7Zm0 0c-4 10-13 2-7-1 3-2 7 1 7 1Z',water:'M12 3C10 7 5 11 5 15a7 7 0 0 0 14 0c0-4-5-8-7-12Z',lift:'M5 3h14M12 3v5M7 8h10v12H7V8Zm0 6h10',play:'m8 5 11 7-11 7V5Z',pause:'M8 5v14M16 5v14',book:'M12 6c-3-3-7-3-10-2v15c3-1 7-1 10 2 3-3 7-3 10-2V4c-3-1-7-1-10 2Zm0 0v15',download:'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',reset:'M4 10a8 8 0 1 1 1 8M4 3v7h7',check:'m5 12 4 4L19 6',clock:'M12 7v5l4 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',layers:'m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5',info:'M12 11v6m0-10v1M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',close:'m6 6 12 12M18 6 6 18'};return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]??paths.cube}/></svg>;}
 function download(name:string,text:string){const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export default function App(){
-  const [loaded]=useState(()=>{try{const text=localStorage.getItem(STORAGE) ?? localStorage.getItem('minesim.ms01.v4') ?? localStorage.getItem('minesim.ms01.v3') ?? localStorage.getItem('minesim.ms01.v2') ?? localStorage.getItem('minesim.ms01.v1');return {state:text?parseSave(JSON.parse(text)):initialState(),notice:text?'已恢复本地存档，模拟处于暂停状态。':''};}catch{return {state:initialState(),notice:'本地存档不可用，已安全建立新模拟。'};}});
+  const [loaded]=useState(()=>{try{const text=localStorage.getItem(STORAGE) ?? localStorage.getItem('minesim.ms01.v5') ?? localStorage.getItem('minesim.ms01.v4') ?? localStorage.getItem('minesim.ms01.v3') ?? localStorage.getItem('minesim.ms01.v2') ?? localStorage.getItem('minesim.ms01.v1');return {state:text?parseSave(JSON.parse(text)):initialState(),notice:text?'已恢复本地存档，模拟处于暂停状态。':''};}catch{return {state:initialState(),notice:'本地存档不可用，已安全建立新模拟。'};}});
   const [mineState, setMineState] = useState<State>(loaded.state);
   const [lessonState, setLessonState] = useState<State | null>(null);
   const inLesson = lessonState !== null;
@@ -36,7 +37,8 @@ export default function App(){
   const [view,setView]=useState<MineViewMode>(selected==='S-01'?'showcase':'focus');
   const [camera,setCamera]=useState<'cutaway'|'inside'|'atlas'>('cutaway');
   const [capture,setCapture]=useState(false);
-  const [stationRequest,setStationRequest]=useState(0);
+  const stationSequence=useRef(0);
+  const [stationRequest,setStationRequest]=useState({pass:0,breaker:0});
   const [expanded,setExpanded]=useState(false);
   const [economy,setEconomy]=useState(false);
   function chooseStope(id: string) {
@@ -63,7 +65,7 @@ export default function App(){
     }
   }
   function toggleLesson() {
-    setStationRequest(0);
+    setStationRequest({pass:0,breaker:0});
     if (inLesson) {
       setLessonState(null);
       setSelected(previousView.current.selected);
@@ -125,6 +127,8 @@ export default function App(){
   const activeStope = workingStope(state);
   const mayStudyLoad = inLesson && selected==='S-01' && st.stage==='ready' && !running &&
     !(st.job ? jobBlocked(state,st) : blockReason(state,selected,'muck'));
+  const mayStudyBreaking = !running && state.systems.fan && state.water<mine.simulation.waterLimit &&
+    (mayStudyLoad || state.grizzly.phase!=='idle');
   const pausedJob=st.job?jobBlocked(state,st):null;
   const loading = st.job?.kind==='muck' || st.loader.cargo>0 || st.truck.cargo>0;
   const waitingForTruck = st.loader.phase==='scoop' && (st.truck.position>0 || st.truck.cargo>=mine.simulation.truckCapacity);
@@ -135,12 +139,21 @@ export default function App(){
     if(travel==='stop')truckActivity='停车换向';
     if(travel==='reverse')truckActivity=st.truck.cargo?'倒入卸矿支巷':'装车湾调位';
   }
-  const atPass = Boolean(st.unload || st.truck.position>0);
-  function studyTransfer(target: 'bucket'|'pass') {
+  const atPass = Boolean(st.unload || st.truck.position>0 || state.grizzly.phase!=='idle');
+  function studyTransfer(target: 'bucket'|'pass'|'breaker') {
+    if (!lessonState) return;
     setCamera('inside');
-    if (target==='pass') setCapture(false);
-    setStationRequest(n=>(target==='pass'?1:-1)*(Math.abs(n)+1));
-    setLessonState(s=>s && (target==='pass' ? nextTruckUnloading(s) : nextUnloading(s,capture)));
+    if (target!=='bucket') setCapture(false);
+    const sequence=++stationSequence.current;
+    if (target==='breaker') {
+      setStationRequest({pass:0,breaker:sequence});
+      const next=nextGrizzlyBreaking(lessonState);
+      setLessonState(next);
+      if (next.grizzly.phase==='idle') setNotice('当前演练没有可定位的格上破碎作业。');
+    } else {
+      setStationRequest({pass:target==='pass'?sequence:-sequence,breaker:0});
+      setLessonState(target==='pass' ? nextTruckUnloading(lessonState) : nextUnloading(lessonState,capture));
+    }
   }
   const complete=state.stopes.filter(x=>x.stage==='complete').length;
   const totalSolid=state.stopes.reduce((n,s)=>n+s.solid,0),totalBroken=state.stopes.reduce((n,s)=>n+s.broken,0);
@@ -183,11 +196,12 @@ export default function App(){
               </div>
             </div>
             {camera==='atlas'?<S01Atlas state={state}/>:<div className="exhibit-frame">
-              <S01Showcase key={inLesson?'rehearsal':'mine'} rehearsal={inLesson} economy={economy} passRequest={stationRequest} state={state} cameraMode={camera} reset={cameraReset} running={running} speed={speed}/>
+              <S01Showcase key={inLesson?'rehearsal':'mine'} rehearsal={inLesson} economy={economy} passRequest={stationRequest.pass} breakerRequest={stationRequest.breaker} state={state} cameraMode={camera} reset={cameraReset} running={running} speed={speed}/>
             </div>}
-            <div className="handoff-strip" aria-label="S-01 装运状态">
+            <div className={`handoff-strip ${atPass?'station-handoff':''}`} aria-label="S-01 装运状态">
               {atPass ? <>
                 <div><span>矿车 · {truckActivity}</span><b>{fmt(st.truck.cargo)} <small>/ 30 t</small></b></div>
+                <div className={state.grizzly.oversize>0?'retained-ore':''}><span>筛上大块 · <span className="breaker-phase" aria-live="polite">{breakerStatus(state)}</span></span><b>{fmt(state.grizzly.oversize)} <small>t</small></b></div>
                 <div><span>溜井 · 下行与暂存</span><b>{fmt(passInventory(state))} <small>/ {mine.simulation.passCapacity} t</small></b></div>
                 <div><span>井底矿仓</span><b>{fmt(state.bin)} <small>/ {mine.simulation.binCapacity} t</small></b></div>
               </> : <>
@@ -202,15 +216,16 @@ export default function App(){
           {view !== 'section' && <section className="model-console" aria-label="模型作业控制">
             <div className="model-console-copy">
               <strong>{selected} · {st.job ? { prepare:'采准中', drill:'凿岩中', muck:'出矿运输中', fill:'充填中' }[st.job.kind] : stageLabels[st.stage]}</strong>
-              {st.job ? <small>{pausedJob ?? (running ? '模拟运行中' : '计时已暂停')} · {st.job.kind==='muck' ? `已卸至溜井 ${fmt(deliveredToPass(st))} / ${meta.reserve} t` : Math.floor(st.job.progress)+'%'}</small>
+              {st.job ? <small>{pausedJob ?? (running ? '模拟运行中' : '计时已暂停')} · {st.job.kind==='muck' ? `累计卸至格筛 ${fmt(deliveredToPass(st))} / ${meta.reserve} t` : Math.floor(st.job.progress)+'%'}</small>
                 : <small>{reason ?? (st.stage==='curing' ? `充填体养护进度 ${Math.floor(st.cure)}%` : st.stage==='ventilating' ? `污染指数 ${st.contaminant.toFixed(1)}，等待模拟检查` : '操作对象为画面中选定的采场')}</small>}
             </div>
             <div className="model-console-actions">
-              {inLesson && view==='showcase' && selected==='S-01' && st.stage==='ready' && <>
+              {inLesson && view==='showcase' && selected==='S-01' && (st.stage==='ready' || state.grizzly.phase!=='idle') && <>
                 <button type="button" disabled={!mayStudyLoad || st.broken===0 && st.loader.phase!=='carry'}
                   onClick={()=>studyTransfer('bucket')}>定位下一斗卸料</button>
                 <button type="button" disabled={!mayStudyLoad} onClick={()=>studyTransfer('pass')}>定位矿车卸矿</button>
-                <button type="button" disabled={running || !st.job}
+                <button type="button" disabled={!mayStudyBreaking} onClick={()=>studyTransfer('breaker')}>定位格上破碎</button>
+                <button type="button" disabled={running || !st.job && state.grizzly.phase==='idle'}
                   onClick={()=>setLessonState(s=>s && (capture ? advanceLessonClock(s,.25) : tick(s,.25)))}>步进 0.25 秒</button>
               </>}
               {activeStope && activeStope.id !== selected &&
@@ -222,7 +237,7 @@ export default function App(){
           </section>}
           <div className="lesson-launch">
             <div><strong>{inLesson?'S-01 出矿演练中':'S-01 出矿演练'}</strong>
-              <small>{inLesson?'演练进度单独计时，可随时返回原矿山。':'观察六斗装满首车，再跟随矿车到溜井卸矿。'}</small></div>
+              <small>{inLesson?'演练进度单独计时，可随时返回原矿山。':'跟随首车装矿、卸矿，观察筛上大块如何破小入井。'}</small></div>
             {inLesson && (firstTruckLoaded(state) && !running
               ? <strong className="checkpoint">首车已装满 · 六斗 / 30 t</strong>
               : state.stopes[0].removed <= mine.simulation.truckCapacity && state.stopes[0].truck.position===0 &&
@@ -234,6 +249,7 @@ export default function App(){
         <section className="haul-ledger" aria-label="运输交接记录">
           <div><span>铲运机 · 待交接</span><b>{fmt(state.stopes.reduce((n, st) => n + st.loader.cargo, 0))} t</b></div>
           <div><span>运输车 · 全矿在途</span><b>{fmt(state.stopes.reduce((n, st) => n + st.truck.cargo, 0))} t</b></div>
+          <div><span>格筛 · 筛上大块</span><b>{fmt(state.grizzly.oversize)} t</b></div>
           <div><span>溜井 · 下行与暂存</span><b>{fmt(passInventory(state))} t</b></div>
           <div><span>井底矿仓</span><b>{fmt(state.bin)} t</b></div>
           <div><span>箕斗 · {state.systems.hoist ? (state.skip.cargo ? '重载上行' : state.skip.position ? '空载返回' : '井底待装') : '停机'}</span><b>{fmt(state.skip.cargo)} t</b></div>
@@ -254,10 +270,10 @@ export default function App(){
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.4.3 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.grizzly.oversize)} 筛上 + {fmt(passInventory(state))} 溜井 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo + st.loader.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.4.4 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
-    {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>从一块矿石，到一个完整循环。</h2><p>MineSim 是地下金属矿山教学原型。选择采场、执行当前工序，观察生产与辅助系统的联动。</p><h3>在三维模型中作业</h3><p>在模型下方启动当前工序。作业状态标记位于采场旁；暂停计时可停在当前工序观察。S-01 出矿点样板可在剖切、巷内和平剖图之间切换，演练默认在第六斗卸完时定格。暂停时点击「定位矿车卸矿」可跟到满车停稳的溜井口，逐步观察举厢、落料和落厢。查看其他采场后，可用「定位作业采场」回到正在工作的采场。</p><h3>观察典型采场</h3><p>在「采场剖面」选择构造标注，沿矿体往下找到出矿点。切换「三维局部」观察巷道在剖面前后的延伸。「进入出矿演练」会暂停当前矿山并打开独立样例，点击「启动出矿运输」后可跟随第一车矿。结束演练即可回到原进度。</p><h3>生产循环</h3><ol><li>选择 S-01，点击「开始采准」，将速度设为 4×。</li><li>采准结束后开始凿岩；确认模拟撤人警戒后执行爆破。</li><li>观察污染指数下降，达到阈值后点击「检查并放行」。</li><li>启动出矿运输，观察采场、矿仓与地表矿量变化。</li><li>开始充填，等待养护演示结束，手动验收，解锁 S-02。</li><li>试着关闭通风机、提升系统或排水泵，观察联锁与日志。</li></ol><h3>已实现与简化边界</h3><p>三中段、六采场；预设井巷、抽象采准与凿岩；单采场状态机；矿量守恒；污染衰减、集水仓和矿仓模型；本地存档。风流粒子只表示路径，未求解风网。辅助斜坡道与井架为概念几何。</p><p>矿体稳固性、采场尺寸、开采顺序与充填强度均未完成工程核验。S-01 至 S-06 串行解锁仅用于展示工序依赖，不是推荐的实际回采顺序。矿量不含损失、贫化和选矿；时间、65% 水位和污染指数 10 均为演示参数。</p><h3>典型采场的工程依据</h3><p>本图采用一种横向布置。下盘巷道经穿脉进路接入矿体，剖面把上部作业位置与下部出矿点放在同一张图上。剖面线长和矿量之间没有换算关系。</p>
+    {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>从一块矿石，到一个完整循环。</h2><p>MineSim 是地下金属矿山教学原型。选择采场、执行当前工序，观察生产与辅助系统的联动。</p><h3>在三维模型中作业</h3><p>在模型下方启动当前工序。作业状态标记位于采场旁；暂停计时可停在当前工序观察。S-01 出矿点样板可在剖切、巷内和平剖图之间切换，演练默认在第六斗卸完时定格。暂停时点击「定位矿车卸矿」可跟到满车停稳的溜井口，逐步观察举厢、落料和落厢。点击「定位格上破碎」可以停在车辆离开后的碎石机就位阶段，再用「步进 0.25 秒」观察锤击、过筛和收臂。查看其他采场后，可用「定位作业采场」回到正在工作的采场。</p><h3>观察典型采场</h3><p>在「采场剖面」选择构造标注，沿矿体往下找到出矿点。切换「三维局部」观察巷道在剖面前后的延伸。「进入出矿演练」会暂停当前矿山并打开独立样例，点击「启动出矿运输」后可跟随第一车矿。结束演练即可回到原进度。</p><h3>生产循环</h3><ol><li>选择 S-01，点击「开始采准」，将速度设为 4×。</li><li>采准结束后开始凿岩；确认模拟撤人警戒后执行爆破。</li><li>观察污染指数下降，达到阈值后点击「检查并放行」。</li><li>启动出矿运输，观察采场、矿仓与地表矿量变化。</li><li>开始充填，等待养护演示结束，手动验收，解锁 S-02。</li><li>试着关闭通风机、提升系统或排水泵，观察联锁与日志。</li></ol><h3>已实现与简化边界</h3><p>三中段、六采场；预设井巷、抽象采准与凿岩；单采场状态机；矿量守恒；污染衰减、集水仓和矿仓模型；本地存档。风流粒子只表示路径，未求解风网。辅助斜坡道与井架为概念几何。</p><p>矿体稳固性、采场尺寸、开采顺序与充填强度均未完成工程核验。S-01 至 S-06 串行解锁仅用于展示工序依赖，不是推荐的实际回采顺序。矿量不含损失、贫化和选矿；时间、65% 水位和污染指数 10 均为演示参数。</p><h3>典型采场的工程依据</h3><p>本图采用一种横向布置。下盘巷道经穿脉进路接入矿体，剖面把上部作业位置与下部出矿点放在同一张图上。剖面线长和矿量之间没有换算关系。</p>
       <p><a href="https://www.sec.gov/Archives/edgar/data/1517006/000095010324015266/dp219515_ex9601.htm" target="_blank" rel="noreferrer">Cerro Los Gatos 技术报告 · §13.6.9，图 13.13</a></p>
-      <p>离线包的 docs/SECTION_BASIS.md 列出三个矿山案例、所用图号和页码，并记录本项目合并的转运环节与待核验的布置。</p><h3>怎样辨认卸矿溜井</h3><p>S-01 采用主运输巷旁的独立卸矿支巷。车尾朝井口倒入，车轮停在实体地坪上。格筛受料、井筒暂存和井底矿仓分别显示在「卸矿站剖面」中。筛面坡度及硐室尺寸采用教学假设。</p><p><a href="https://dmp.wa.gov.au/Documents/Safety/MSH_G_VerticalOpeningSafetyPracticeUGMines.pdf" target="_blank" rel="noreferrer">西澳地下矿山竖向开口指南 · §6.1，图 1</a></p><h3>工程依据与待核验项</h3><p>爆后气体监测与再进入条件参考 NIOSH 研究；模型保留「通风后检查」的概念，未引用其中数值作为现场标准。</p><p><a href="https://stacks.cdc.gov/view/cdc/227865" target="_blank" rel="noreferrer">NIOSH · Evaluation of Post-blast Re-entry Times Based on Gas Monitoring of Return Air</a></p><p>请指导老师核验：采矿方法适用条件、采场结构与采准关系、回采顺序、充填体强度及养护判据、通风与排水设计。更多记录见项目 docs 文件夹。</p><h3>离线与存档</h3><p>发行版 MineSim.html 可以直接双击打开，不依赖网络或 Node.js。浏览器自动存档可能受文件路径与隐私设置影响，比赛前请导出 JSON 备份。导入会校验工序和矿量一致性。</p></>}</section></div>}
+      <p>离线包的 docs/SECTION_BASIS.md 列出三个矿山案例、所用图号和页码，并记录本项目合并的转运环节与待核验的布置。</p><h3>怎样辨认卸矿溜井</h3><p>S-01 采用主运输巷旁的独立卸矿支巷。车尾朝井口倒入，车轮停在实体地坪上。在「卸矿站剖面」可以分辨筛上大块、溜井存矿与井底矿仓。格筛拦住过大的矿块，碎石机从筛侧伸臂破碎，破小的矿石才进入井筒。筛面坡度及硐室尺寸采用教学假设。</p><p><a href="https://dmp.wa.gov.au/Documents/Safety/MSH_G_VerticalOpeningSafetyPracticeUGMines.pdf" target="_blank" rel="noreferrer">西澳地下矿山竖向开口指南 · §6.1，图 1</a></p><h3>工程依据与待核验项</h3><p>爆后气体监测与再进入条件参考 NIOSH 研究；模型保留「通风后检查」的概念，未引用其中数值作为现场标准。</p><p><a href="https://stacks.cdc.gov/view/cdc/227865" target="_blank" rel="noreferrer">NIOSH · Evaluation of Post-blast Re-entry Times Based on Gas Monitoring of Return Air</a></p><p>请指导老师核验：采矿方法适用条件、采场结构与采准关系、回采顺序、充填体强度及养护判据、通风与排水设计。更多记录见项目 docs 文件夹。</p><h3>离线与存档</h3><p>发行版 MineSim.html 可以直接双击打开，不依赖网络或 Node.js。浏览器自动存档可能受文件路径与隐私设置影响，比赛前请导出 JSON 备份。导入会校验工序和矿量一致性。</p></>}</section></div>}
   </div>;
 }

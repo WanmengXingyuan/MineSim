@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { mine } from './engine';
+import { mine,retainedLoadTonnes } from './engine';
 import type { Stope } from './engine';
 import { TIP } from './s01Layout';
 import { TO_GRATE, parcelRelease, sillFraction, truckBedAngle } from './truckDumpMotion';
@@ -94,7 +94,9 @@ export function createPassDischarge(truck:T.Group,bed:T.Group,material:T.MeshSta
     stream.count=0;
     if(!u || u.phase!=='pour')return;
     const scale=Math.cbrt(u.load/capacity);
-    for(const stone of stones) {
+    const fineStones=Math.round(parcelCount*(1-retainedLoadTonnes(st)/u.load));
+    for(let i=0;i<fineStones;i++) {
+      const stone=stones[i];
       const {release,lane,targetZ}=stone;
       if(release>p+slideDuration)break;
       const flight=(p-release)/TO_GRATE;
@@ -135,8 +137,9 @@ export function createPassDischarge(truck:T.Group,bed:T.Group,material:T.MeshSta
 export function passBedTonnes(st:Stope,loadingTonnes:number) {
   const u=st.unload;
   if(!u)return loadingTonnes;
-  if(u.phase==='raise')return u.load;
-  return u.phase==='pour'?u.load*(1-sillFraction(u.progress)):0;
+  const fines=u.load-retainedLoadTonnes(st);
+  if(u.phase==='raise')return fines;
+  return u.phase==='pour'?Math.max(0,fines-u.load*sillFraction(u.progress)):0;
 }
 
 export function passHeapOffset(st:Stope) {

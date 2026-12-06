@@ -1,13 +1,14 @@
 import {describe,it,expect} from 'vitest';
 import {act,blockReason,clearance,initialState,lastTruckReturning,mine,parseSave,passInventory,tick,toggleSystem} from './engine';
 import type {State} from './engine';
+import {throughGrateFraction} from './truckDumpMotion';
 const id='S-01';
 function drilled(){let s=initialState();s=tick(act(s,id,'prepare'),13);return tick(act(s,id,'drill'),15);}
 function blasted(){return act(clearance(drilled(),id,true),id,'blast');}
 function ready(){return act(tick(blasted(),12),id,'inspect');}
 function mass(s:State) {
   return s.stopes.reduce((n,st) => n + st.solid + st.broken + st.loader.cargo + st.truck.cargo, 0)
-    + passInventory(s) + s.bin + s.skip.cargo + s.surface;
+    + s.grizzly.oversize + passInventory(s) + s.bin + s.skip.cargo + s.surface;
 }
 function finishTransport(state: State) {
   let s = state;
@@ -133,7 +134,7 @@ describe('engineering teaching state machine',()=>{
       Object.assign(st,{stage:'complete',solid:0,removed:600,cure:100,truck:{position:1,cargo:0}});
     }
     current.stopes[2].stage='empty';current.stopes[2].cure=0;current.surface=1800;
-    const {pass:_pass,...legacy}=current;
+    const {grizzly:_grizzly,pass:_pass,...legacy}=current;
     const restored=parseSave({...legacy,version:4});
     expect(restored.stopes.slice(0,3).map(st=>st.truck.position)).toEqual([0,0,1]);
     expect(tick(restored,4).stopes[2].truck.position).toBe(.75);
@@ -141,7 +142,7 @@ describe('engineering teaching state machine',()=>{
   });
   it('migrates an in-progress v1 save while preserving every stock',()=>{
     const state=ready();
-    const {skip: _skip,pass: _pass,...old}=state;
+    const {grizzly:_grizzly,skip: _skip,pass: _pass,...old}=state;
     const legacy={...old,version:1,bin:7.5,surface:22.5,stopes:old.stopes.map(({truck: _truck,loader: _loader,unload: _unload,...st})=>st)};
     Object.assign(legacy.stopes[0],{broken:570,removed:30,job:{kind:'muck',progress:5}});
     const migrated=parseSave(legacy);
@@ -154,7 +155,7 @@ describe('engineering teaching state machine',()=>{
     modern.stopes[0].broken=570;
     modern.stopes[0].removed=30;
     modern.stopes[0].truck={position:.5,cargo:30};
-    const {pass:_pass,...v2}=modern;
+    const {grizzly:_grizzly,pass:_pass,...v2}=modern;
     const old={...v2,version:2,stopes:modern.stopes.map(({loader: _loader,unload: _unload,...rest})=>rest)};
     const migrated=parseSave(old);
     expect(migrated.stopes[0].loader).toEqual({phase:'scoop',progress:0,cargo:0});
@@ -171,26 +172,27 @@ describe('engineering teaching state machine',()=>{
     expect(half.bin).toBe(0);
     expect(half.pass.transit.length).toBeGreaterThan(0);
     const released=tick(s,6);
-    expect(passInventory(released)).toBe(30);
+    expect(passInventory(released)).toBe(27);
+    expect(released.grizzly.oversize).toBe(3);
     expect(released.bin).toBe(0);
     const drawing=tick(released,3);
     expect(drawing.bin).toBeGreaterThan(0);
     expect(drawing.pass.settled).toBeGreaterThan(0);
-    expect(drawing.bin+passInventory(drawing)).toBeCloseTo(30,8);
+    expect(drawing.bin+passInventory(drawing)).toBeCloseTo(27,8);
     const saved=parseSave(JSON.parse(JSON.stringify(drawing)));
     expect(saved).toEqual(drawing);
     const oneSecond=tick(saved,1);
     expect(oneSecond.bin-drawing.bin).toBeCloseTo(mine.simulation.passOutletRate,8);
     expect(oneSecond).toEqual(tick(drawing,1));
-    expect(tick(drawing,9).bin).toBe(30);
+    expect(tick(drawing,20).bin).toBe(30);
   });
   it('migrates a v4 truck in mid-pour without re-booking ore already received by the bin',()=>{
     const s=firstArrivalWithHoistOff();
     const half=tick(s,4.25);
-    const {pass:_pass,...v4}=half;
+    const {grizzly:_grizzly,pass:_pass,...v4}=half;
     const old={...v4,version:4,bin:15};
     const restored=parseSave(old);
-    expect(restored.version).toBe(5);
+    expect(restored.version).toBe(6);
     expect(restored.pass).toEqual({settled:0,transit:[]});
     expect(restored.stopes[0].truck.cargo).toBe(15);
     expect(restored.bin).toBe(15);
@@ -216,6 +218,75 @@ describe('engineering teaching state machine',()=>{
     staged.stopes[0].truck={cargo:30,position:1};
     staged.stopes[0].unload={phase:'raise',load:30,progress:0};
     expect(()=>parseSave(staged)).toThrow('容量');
+  });
+  it('retains one boulder, waits for truck clearance, then transfers it once at the final impact',()=>{
+    let s=tick(firstArrivalWithHoistOff(),6);
+    expect(s.grizzly).toEqual({oversize:3,phase:'waiting',progress:0});
+    expect(s.stopes[0].unload?.phase).toBe('lower');
+    s=tick(s,5.75);
+    expect(s.grizzly.phase).toBe('waiting');
+    expect(s.stopes[0].truck.position).toBeGreaterThan(.75);
+    s=tick(s,.25);
+    expect(s.grizzly).toEqual({oversize:3,phase:'positioning',progress:0});
+    s=tick(s,2);
+    expect(s.grizzly.phase).toBe('breaking');
+    s=tick(s,3);
+    const working=s.grizzly;
+    expect(working).toEqual({oversize:3,phase:'breaking',progress:.75});
+    const stopped=tick(toggleSystem(s,'fan'),5);
+    expect(stopped.grizzly).toEqual(working);
+    const workingAgain=toggleSystem(stopped,'fan');
+    const wet={...workingAgain,water:75};
+    expect(tick(wet,.25).grizzly).toEqual(working);
+    const saved=parseSave(JSON.parse(JSON.stringify(workingAgain)));
+    const released=tick(saved,1);
+    expect(released.grizzly).toEqual({oversize:0,phase:'retracting',progress:0});
+    expect(released.pass.transit).toContainEqual({tonnes:3,arrivesAt:released.time+mine.simulation.passTransitSeconds});
+    expect(tick(parseSave(released),2).grizzly.phase).toBe('idle');
+    expect(tick(released,10).bin).toBe(30);
+    expect(mass(released)).toBe(3600);
+  });
+  it('holds an incoming truck outside the tip until the hammer has returned to rest',()=>{
+    const s=tick(firstArrivalWithHoistOff(),18),st=s.stopes[0];
+    expect(s.grizzly.phase).toBe('retracting');
+    st.broken-=30;st.removed+=30;st.truck={cargo:30,position:.46};
+    const held=tick(parseSave(s),1);
+    expect(held.stopes[0].truck.position).toBe(.47);
+    expect(blockReason(held,id,'fill')).not.toBeNull();
+    expect(tick(held,1).grizzly.phase).toBe('idle');
+    expect(tick(held,1.25).stopes[0].truck.position).toBeGreaterThan(.47);
+    const invalid=structuredClone(s);invalid.stopes[0].truck.position=1;
+    expect(()=>parseSave(invalid)).toThrow('破碎臂');
+  });
+  it('keeps room downstream for the retained boulder even when the lower bin cannot accept ore',()=>{
+    const s=firstArrivalWithHoistOff(),st=s.stopes[0];
+    s.bin=180;s.pass.settled=30;s.surface=60;
+    st.broken=300;st.removed=300; // This is the tenth 30 t load.
+    const retained=tick(parseSave(s),6);
+    expect(passInventory(retained)).toBe(57);
+    expect(retained.grizzly.oversize).toBe(3);
+    const overbooked=structuredClone(retained);
+    overbooked.pass.settled+=1;overbooked.surface-=1;
+    expect(()=>parseSave(overbooked)).toThrow('容量');
+    const full=tick(parseSave(retained),20);
+    expect(passInventory(full)).toBe(60);
+    expect(full.grizzly.oversize).toBe(0);
+    expect(full.bin).toBe(180);
+    expect(mass(full)).toBe(3600);
+  });
+  it('restores pre-grizzly v5 saves late in a pour without reclassifying or duplicating received ore',()=>{
+    const modern=firstArrivalWithHoistOff();
+    const {grizzly:_grizzly,...old}=modern;
+    const st=old.stopes[0],progress=.75;
+    const delivered=30*throughGrateFraction(progress);
+    st.unload={load:30,phase:'pour',progress};
+    st.truck.cargo=30-delivered;
+    old.pass.settled=delivered;
+    const restored=parseSave({...old,version:5});
+    const end=tick(restored,20);
+    expect(end.bin).toBeCloseTo(30,8);
+    expect(end.grizzly).toEqual({oversize:0,phase:'idle',progress:0});
+    expect(mass(end)).toBeCloseTo(3600,8);
   });
   it('high water blocks active work and pump recovery resumes it',()=>{let s=initialState();s.systems.pump=false;s.water=66;s=act(s,id,'prepare');expect(s.stopes[0].job).toBeNull();s=toggleSystem(s,'pump');s=tick(s,5);s=act(s,id,'prepare');s=tick(s,1);const progress=s.stopes[0].job!.progress;s.systems.pump=false;s.water=70;s=tick(s,2);expect(s.stopes[0].job!.progress).toBe(progress);s=tick(toggleSystem(s,'pump'),30);expect(s.stopes[0].stage).toBe('prepared');});
   it('bounds every inventory through all 120 buckets and 20 truckloads',()=>{

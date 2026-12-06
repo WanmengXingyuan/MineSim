@@ -76,3 +76,27 @@ export function nextTruckUnloading(state: State): State {
   }
   return next;
 }
+
+/** Reach an actual retained load with the truck clear and the boom still parked. */
+export function nextGrizzlyBreaking(state:State):State {
+  if(!state.systems.fan || state.water>=mine.simulation.waterLimit) return state;
+  const st=state.stopes[0];
+  if(state.grizzly.phase==='positioning' || state.grizzly.phase==='breaking') return state;
+  if(st.stage!=='ready' && state.grizzly.phase!=='waiting') return state;
+  let next=state;
+  if(st.stage==='ready' && !st.job) {
+    if(blockReason(state,st.id,'muck')) return state;
+    next=act(state,st.id,'muck');
+  }
+  const cfg=mine.simulation;
+  const loading=Math.ceil(cfg.truckCapacity/cfg.loaderCapacity)*loaderCycleSeconds();
+  const limit=3*(loading+2*cfg.truckLeg+dumpSeconds()+2)+cfg.truckLeg;
+  for(let elapsed=0;elapsed<limit;elapsed+=.25) {
+    next=tick(next,.25);
+    if(next.grizzly.phase==='positioning') return next;
+    const truck=next.stopes[0];
+    if((!truck.job && next.grizzly.phase==='idle') || next.water>=cfg.waterLimit) break;
+    if(!next.systems.hoist && truck.truck.position===1 && !truck.unload && jobBlocked(next,truck)) break;
+  }
+  return state;
+}

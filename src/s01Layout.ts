@@ -18,3 +18,8 @@ export const TIP = {
   grizzlyY: -.60, turnX: -39.5, radius: 7.8, haulWest: -46.5,
   barPitch: .50, barWidth: .10, firstBarX: -2.0,
 } as const;
+
+/** Offsets from the tipping sill, in metres. Shared by the plan and the 3D plant. */
+export const BREAKER = {
+  pedestalX:-3.23, pedestalZ:1.65, boulderX:.13, boulderZ:1.28,
+} as const;

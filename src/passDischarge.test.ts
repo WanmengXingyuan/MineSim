@@ -16,7 +16,7 @@ function inbound(load:number, last=false) {
 }
 
 function ledger(s:State) {
-  return s.surface+s.bin+passInventory(s)+s.skip.cargo+s.stopes.reduce((n,st)=>n+st.solid+st.broken+st.truck.cargo+st.loader.cargo,0);
+  return s.surface+s.bin+s.grizzly.oversize+passInventory(s)+s.skip.cargo+s.stopes.reduce((n,st)=>n+st.solid+st.broken+st.truck.cargo+st.loader.cargo,0);
 }
 
 it('unloads after parking and credits only ore that has reached the grate, then lowers before returning',()=>{
@@ -30,11 +30,11 @@ it('unloads after parking and credits only ore that has reached the grate, then 
     const received=passInventory(s)+s.bin;
     if(u.phase==='raise') expect([st.truck.cargo,received]).toEqual([30,0]);
     if(u.phase==='pour'){
-      expect(received).toBeCloseTo(30*throughGrateFraction(u.progress),8);
-      expect(st.truck.cargo+received).toBeCloseTo(30,8);
+      expect(received).toBeCloseTo(Math.min(27,30*throughGrateFraction(u.progress)),8);
+      expect(st.truck.cargo+received+s.grizzly.oversize).toBeCloseTo(30,8);
       expect(passBedTonnes(st,st.truck.cargo)).toBeLessThanOrEqual(st.truck.cargo);
     }
-    if(u.phase==='lower') {expect(st.truck.cargo).toBe(0);expect(received).toBeCloseTo(30,8);}
+    if(u.phase==='lower') {expect(st.truck.cargo).toBe(0);expect(received).toBeCloseTo(27,8);expect(s.grizzly.oversize).toBe(3);}
     expect(parseSave(JSON.parse(JSON.stringify(s)))).toEqual(s);
     expect(ledger(s)).toBeCloseTo(3600,8);
     s=tick(s,.25);
@@ -80,10 +80,10 @@ it('migrates v3 without re-unloading an empty returning truck or losing a loaded
   for(const load of [0,30]){
     const s=inbound(30);
     s.stopes[0].truck={position:1,cargo:load};s.bin=30-load;
-    const {pass:_pass,...legacy}=s;
+    const {grizzly:_grizzly,pass:_pass,...legacy}=s;
     const old={...legacy,version:3,stopes:s.stopes.map(({unload:_old,...st})=>st)};
     const migrated=parseSave(old);
-    expect(migrated.version).toBe(5);
+    expect(migrated.version).toBe(6);
     expect(migrated.stopes[0].unload).toBeNull();
     expect(tick(migrated,.25).stopes[0].unload?.phase).toBe(load?'raise':undefined);
     expect(ledger(migrated)).toBeCloseTo(3600,8);

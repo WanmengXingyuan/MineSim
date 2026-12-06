@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { act, initialState, mine, passInventory, tick, toggleSystem } from './engine';
-import { advanceLessonClock, createMuckingLesson, firstTruckLoaded, nextUnloading, nextTruckUnloading } from './lesson';
+import { advanceLessonClock, createMuckingLesson, firstTruckLoaded, nextGrizzlyBreaking, nextUnloading, nextTruckUnloading } from './lesson';
 import { createPlaybackClock } from './playbackClock';
 
 it('starts the rehearsal before the first load and keeps each rehearsal independent', () => {
@@ -102,4 +102,25 @@ it('keeps quarter-second engine steps at all playback rates and excludes hidden 
     expect(clock.nextDelayMs()).toBe(Math.ceil(250/speed));
     expect(clock.poll(60250)).toBe(speed/4);
   }
+});
+
+it('seeks a real retained load, skips two all-fines loads, and leaves the timeline alone when blocked',()=>{
+  const start=createMuckingLesson();
+  const stopped=toggleSystem(start,'fan');
+  expect(nextGrizzlyBreaking(stopped)).toBe(stopped);
+  const first=nextGrizzlyBreaking(start);
+  expect(first.grizzly).toEqual({phase:'positioning',oversize:3,progress:0});
+  expect(first.stopes[0].truck.position).toBe(.75);
+  expect(first.stopes[0].removed).toBe(30);
+  expect(nextGrizzlyBreaking(first)).toBe(first);
+  let s=tick(first,8);
+  for(const removed of [60,90]) {
+    s=tick(nextTruckUnloading(s),6);
+    expect(s.stopes[0].removed).toBe(removed);
+    expect(s.grizzly).toEqual({phase:'idle',oversize:0,progress:0});
+    s=tick(s,2);
+  }
+  const fourth=nextGrizzlyBreaking(s);
+  expect(fourth.grizzly.oversize).toBe(3);
+  expect(fourth.stopes[0].removed).toBe(120);
 });

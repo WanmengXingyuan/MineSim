@@ -75,7 +75,17 @@ export default function MineView(props:Props){
     const airPath=new THREE.CatmullRomCurve3([new THREE.Vector3(-164,0,44),new THREE.Vector3(-164,-120,44),new THREE.Vector3(-164,-240,44),new THREE.Vector3(-40,-240,44),new THREE.Vector3(90,-240,44),new THREE.Vector3(170,-240,-22),new THREE.Vector3(170,-120,-22),new THREE.Vector3(170,15,-22)],false,'catmullrom',.04);
     const particles=Array.from({length:22},()=>{const m=new THREE.Mesh(new THREE.SphereGeometry(2.2,6,6),new THREE.MeshBasicMaterial({color:0x6ce9d0}));airGroup.add(m);return m;});
     const truck=new THREE.Group();box(13,6,8,0,0,0,0xe9b85f,1,truck);box(5,5,7,-5,5,0,0xb2cec9,1,truck);scene.add(truck);
-    const cage=box(14,15,14,-164,-35,34,0xf0c16c);
+    const truckRock = box(8,3,6,2,4,0,0xc18e51,1,truck);
+    for (const x of [-4, 4]) for (const z of [-4, 4]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.1,1.6,10), new THREE.MeshStandardMaterial({color:0x253239}));
+      wheel.rotation.x = Math.PI / 2; wheel.position.set(x,-3,z); truck.add(wheel);
+    }
+    const skip = box(11,14,11,-164,-369,34,0xf0c16c);
+    const passX = -133;
+    box(6,128,6,passX,-304,34,0x887a66);
+    box(23,17,17,-142,-366,34,0x567b88);
+    tube([new THREE.Vector3(-142,-371,34),new THREE.Vector3(-164,-369,34)],3,0x809da7);
+    label('井底矿仓',-136,-390,42,'#aad4df',1);
     const ray=new THREE.Raycaster(),pointer=new THREE.Vector2();let downX=0,downY=0;
     function down(e:PointerEvent){downX=e.clientX;downY=e.clientY;}
     function pick(e:PointerEvent){if(Math.hypot(e.clientX-downX,e.clientY-downY)>5)return;const r=renderer.domElement.getBoundingClientRect();pointer.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(pointer,camera);const hit=ray.intersectObjects(stopeMeshes)[0];if(hit)live.current.onSelect(hit.object.userData.id);}
@@ -88,9 +98,20 @@ export default function MineView(props:Props){
       if(p.state.systems.fan)airTime+=Math.max(0,p.state.time-lastSimTime);lastSimTime=p.state.time;
       particles.forEach((m,i)=>m.position.copy(airPath.getPointAt((airTime*.075+i/particles.length)%1)));
       stopeMeshes.forEach((m,i)=>{const st=p.state.stopes[i],chosen=st.id===p.selected;const filled=st.job?.kind==='fill'||['curing','review','complete'].includes(st.stage);m.material.color.setHex(filled?palette.fill:st.solid>0?palette.ore:palette.excavated);m.material.opacity=filled?.85:st.stage==='empty'?.14:st.solid>0?.7:.3+st.broken/600*.4;m.material.emissive.setHex(chosen?0x183f38:0);m.material.emissiveIntensity=chosen?.6:0;const edge=outlines[i].material as THREE.LineBasicMaterial;edge.color.setHex(chosen?palette.selected:filled?palette.fill:palette.ore);edge.opacity=chosen?1:.32;m.scale.y=filled?(st.job?.kind==='fill'?Math.max(.02,st.job.progress/100):1):st.solid>0?1:Math.max(.04,st.broken/600*.5);m.position.y=mine.stopes[i].y-41+41*m.scale.y;});
-      const active=p.state.stopes.find(x=>x.job?.kind==='muck');truck.visible=!!active;
-      if(active){const meta=mine.stopes.find(x=>x.id===active.id)!;const t=(Math.sin(p.state.time*1.2)+1)/2;truck.position.set(-158+(meta.x+158)*t,meta.level+8,34);}
-      if(p.state.systems.hoist)cage.position.y=-20-(Math.sin(p.state.time*.35)+1)*160;
+      const active = p.state.stopes.find(st => st.job?.kind === 'muck' || st.truck.cargo > 0);
+      truck.visible = Boolean(active);
+      if (active) {
+        const meta = mine.stopes.find(item => item.id === active.id)!;
+        const crosscut = 34 - meta.z;
+        const travel = active.truck.position * (crosscut + meta.x - passX);
+        const inCrosscut = travel < crosscut;
+        truck.position.set(meta.x - Math.max(0,travel-crosscut),meta.level+7,meta.z+Math.min(crosscut,travel));
+        truck.rotation.y = inCrosscut ? Math.PI/2 : 0;
+        if (active.truck.cargo === 0) truck.rotation.y += Math.PI;
+        truckRock.visible = active.truck.cargo > 0;
+      }
+      skip.position.y = -369 + 393 * p.state.skip.position;
+      skip.material.color.setHex(p.state.skip.cargo > 0 ? 0xf0c16c : 0x82939c);
       controls.update();renderer.render(scene,camera);frame=requestAnimationFrame(draw);
     }frame=requestAnimationFrame(draw);
     return()=>{cancelAnimationFrame(frame);resize.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',down);renderer.domElement.removeEventListener('pointerup',pick);scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Line||o instanceof THREE.Sprite){if('geometry' in o)o.geometry.dispose();const materials=Array.isArray(o.material)?o.material:[o.material];materials.forEach(m=>{const mat=m as THREE.MeshStandardMaterial;if(mat.map)mat.map.dispose();m.dispose();});}});renderer.dispose();renderer.domElement.remove();api.current=null;};

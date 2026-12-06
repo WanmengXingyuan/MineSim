@@ -9,3 +9,9 @@
 .step-number{font-size:11px}
 @media(max-width:1250px){.metric strong.green,.metric strong.amber{font-size:17px}.scene-hint{display:none}.sidebar>.section-heading{font-size:12px}.brand small{font-size:11px}.simulation-tag>span:first-of-type{font-size:12px}}
 @media(max-width:720px){.brand small,.statusbar,.scene-legend span{font-size:11px}.scene-controls button{font-size:12px}.stope-item b{font-size:13px}.scene-caption span{font-size:11px}.action-panel p,.workflow li b{font-size:13px}.metric strong.green,.metric strong.amber{font-size:20px}}
+
+.haul-ledger {display:grid;grid-template-columns:repeat(4,1fr);gap:1px;margin-top:12px;background:var(--line);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.haul-ledger div {display:grid;gap:5px;padding:12px;background:var(--panel)}
+.haul-ledger span {font-size:12px;color:var(--dim)}
+.haul-ledger b {font-size:17px;color:var(--accent);font-variant-numeric:tabular-nums;font-weight:500}
+@media(max-width:720px){.haul-ledger{grid-template-columns:1fr 1fr}}

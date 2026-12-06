@@ -1,13 +1,88 @@
 {
-  "name": "MS-01 铜锌矿", "id": "MS-01", "method": "分段空场嗣后胶结充填法（概念模型）",
-  "levels": [-120, -240, -360],
-  "stopes": [
-    {"id":"S-01","name":"一号采场","level":-240,"x":-46,"y":-178,"z":0,"reserve":600,"prerequisite":null},
-    {"id":"S-02","name":"二号采场","level":-240,"x":20,"y":-178,"z":0,"reserve":600,"prerequisite":"S-01"},
-    {"id":"S-03","name":"三号采场","level":-240,"x":86,"y":-178,"z":0,"reserve":600,"prerequisite":"S-02"},
-    {"id":"S-04","name":"四号采场","level":-360,"x":-46,"y":-298,"z":-26,"reserve":600,"prerequisite":"S-03"},
-    {"id":"S-05","name":"五号采场","level":-360,"x":20,"y":-298,"z":-26,"reserve":600,"prerequisite":"S-04"},
-    {"id":"S-06","name":"六号采场","level":-360,"x":86,"y":-298,"z":-26,"reserve":600,"prerequisite":"S-05"}
+  "name": "MS-01 铜锌矿",
+  "id": "MS-01",
+  "method": "分段空场嗣后胶结充填法（概念模型）",
+  "levels": [
+    -120,
+    -240,
+    -360
   ],
-  "simulation": {"prepareDuration":12,"drillDuration":14,"fillDuration":14,"cureDuration":24,"muckRate":30,"hoistRate":35,"binCapacity":180,"contaminantDecay":0.22,"inspectionThreshold":10,"waterInflow":0.65,"pumpRate":1.2,"waterLimit":65}
+  "stopes": [
+    {
+      "id": "S-01",
+      "name": "一号采场",
+      "level": -240,
+      "x": -46,
+      "y": -178,
+      "z": 0,
+      "reserve": 600,
+      "prerequisite": null
+    },
+    {
+      "id": "S-02",
+      "name": "二号采场",
+      "level": -240,
+      "x": 20,
+      "y": -178,
+      "z": 0,
+      "reserve": 600,
+      "prerequisite": "S-01"
+    },
+    {
+      "id": "S-03",
+      "name": "三号采场",
+      "level": -240,
+      "x": 86,
+      "y": -178,
+      "z": 0,
+      "reserve": 600,
+      "prerequisite": "S-02"
+    },
+    {
+      "id": "S-04",
+      "name": "四号采场",
+      "level": -360,
+      "x": -46,
+      "y": -298,
+      "z": -26,
+      "reserve": 600,
+      "prerequisite": "S-03"
+    },
+    {
+      "id": "S-05",
+      "name": "五号采场",
+      "level": -360,
+      "x": 20,
+      "y": -298,
+      "z": -26,
+      "reserve": 600,
+      "prerequisite": "S-04"
+    },
+    {
+      "id": "S-06",
+      "name": "六号采场",
+      "level": -360,
+      "x": 86,
+      "y": -298,
+      "z": -26,
+      "reserve": 600,
+      "prerequisite": "S-05"
+    }
+  ],
+  "simulation": {
+    "prepareDuration": 12,
+    "drillDuration": 14,
+    "fillDuration": 14,
+    "cureDuration": 24,
+    "binCapacity": 180,
+    "contaminantDecay": 0.22,
+    "inspectionThreshold": 10,
+    "waterInflow": 0.65,
+    "pumpRate": 1.2,
+    "waterLimit": 65,
+    "truckCapacity": 30,
+    "skipCapacity": 20,
+    "truckLeg": 3,
+    "skipLeg": 2
+  }
 }

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import MineView from './MineView';
+import StopeSection from './StopeSection';
+import { createMuckingLesson } from './lesson';
 import { act, availableAction, blockReason, clearance, initialState, jobBlocked, mine, parseSave, stageLabels, tick, toggleSystem, actionLabels } from './engine';
 import type { State, Stage } from './engine';
 
@@ -13,11 +15,41 @@ function Icon({name,size=20}:{name:string;size?:number}){const paths:Record<stri
 function download(name:string,text:string){const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 export default function App(){
   const [loaded]=useState(()=>{try{const text=localStorage.getItem(STORAGE) ?? localStorage.getItem('minesim.ms01.v1');return {state:text?parseSave(JSON.parse(text)):initialState(),notice:text?'已恢复本地存档，模拟处于暂停状态。':''};}catch{return {state:initialState(),notice:'本地存档不可用，已安全建立新模拟。'};}});
-  const [state,setState]=useState<State>(loaded.state),[selected,setSelected]=useState('S-01'),[running,setRunning]=useState(false),[speed,setSpeed]=useState(1);
-  const [view,setView]=useState<'overview'|'focus'>('overview'),[air,setAir]=useState(true),[rock,setRock]=useState(true),[cameraReset,setCameraReset]=useState(0);
+  const [mineState, setMineState] = useState<State>(loaded.state);
+  const [lessonState, setLessonState] = useState<State | null>(null);
+  const inLesson = lessonState !== null;
+  const state = lessonState ?? mineState;
+  const [selected,setSelected]=useState('S-01'),[running,setRunning]=useState(false),[speed,setSpeed]=useState(1);
+  const previousView = useRef({selected:'S-01',speed:1,running:false});
+  function setState(update: State | ((previous: State) => State)) {
+    if (inLesson) {
+      setLessonState(previous => {
+        if (!previous) return null;
+        return typeof update === 'function' ? update(previous) : update;
+      });
+    } else {
+      setMineState(update);
+    }
+  }
+  function toggleLesson() {
+    if (inLesson) {
+      setLessonState(null);
+      setSelected(previousView.current.selected);
+      setSpeed(previousView.current.speed);
+      setRunning(previousView.current.running);
+    } else {
+      previousView.current = {selected,speed,running};
+      setRunning(false);
+      setSpeed(1);
+      setSelected('S-01');
+      setLessonState(createMuckingLesson());
+    }
+    setView('section');
+  }
+  const [view,setView]=useState<'overview'|'focus'|'section'>('section'),[air,setAir]=useState(true),[rock,setRock]=useState(true),[cameraReset,setCameraReset]=useState(0);
   const [modal,setModal]=useState<'help'|'reset'|null>(null),[notice,setNotice]=useState(loaded.notice),[saveStatus,setSaveStatus]=useState('本地自动保存');
-  const latest=useRef(state);latest.current=state;const upload=useRef<HTMLInputElement>(null);
-  useEffect(()=>{if(!running)return;const timer=setInterval(()=>setState(s=>tick(s,.25*speed)),250);return()=>clearInterval(timer);},[running,speed]);
+  const latest=useRef(mineState);latest.current=mineState;const upload=useRef<HTMLInputElement>(null);
+  useEffect(()=>{if(!running)return;const timer=setInterval(()=>setState(s=>tick(s,.25*speed)),250);return()=>clearInterval(timer);},[running,speed,inLesson]);
   useEffect(()=>{const save=()=>{try{localStorage.setItem(STORAGE,JSON.stringify(latest.current));setSaveStatus('本地自动保存');}catch{setSaveStatus('自动保存不可用，请导出存档');}};const timer=setInterval(save,2000);window.addEventListener('pagehide',save);return()=>{clearInterval(timer);window.removeEventListener('pagehide',save);};},[]);
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),6500);return()=>clearTimeout(timer);},[notice]);
   useEffect(()=>{if(!modal)return;const resume=running;setRunning(false);const close=(e:KeyboardEvent)=>{if(e.key==='Escape')setModal(null);};window.addEventListener('keydown',close);return()=>{window.removeEventListener('keydown',close);if(resume&&modal==='help')setRunning(true);};},[modal]); // Dialogs pause simulation so progress remains reviewable.
@@ -29,18 +61,35 @@ export default function App(){
   function execute(){if(!action)return;setState(s=>act(s,selected,action));if(['prepare','drill','blast','muck','fill'].includes(action))setRunning(true);}
   async function importSave(file:File|undefined){if(!file)return;try{if(file.size>2_000_000)throw Error('文件过大');const restored=parseSave(JSON.parse(await file.text()));setRunning(false);setState(restored);setNotice('存档已导入，模拟已暂停。');}catch{setNotice('导入失败：文件格式、版本或矿量校验不通过。当前模拟未改变。');}if(upload.current)upload.current.value='';}
   return <div className="app-shell">
-    <header className="topbar"><div className="brand"><div className="brand-mark"><Icon name="mountain" size={28}/></div><div><strong>MineSim<span>MS–01</span></strong><small>地下金属矿山综合模拟系统</small></div></div><nav aria-label="应用导航"><span className="active-nav">矿山模拟</span><button onClick={()=>setModal('help')}><Icon name="book" size={17}/>工程与操作指南</button></nav><div className="header-tools"><span className="offline"><i/>离线就绪</span><button className="icon-button" title="导出存档" aria-label="导出存档" onClick={()=>{download(`MineSim-${Math.floor(state.time)}.json`,JSON.stringify(state,null,2));setNotice('存档已导出，可在另一台电脑导入。');}}><Icon name="download"/></button><button className="icon-button" title="重置模拟" aria-label="重置模拟" onClick={()=>setModal('reset')}><Icon name="reset"/></button></div></header>
+    <header className="topbar"><div className="brand"><div className="brand-mark"><Icon name="mountain" size={28}/></div><div><strong>MineSim<span>MS–01</span></strong><small>地下金属矿山综合模拟系统</small></div></div><nav aria-label="应用导航"><span className="active-nav">矿山模拟</span><button onClick={()=>setModal('help')}><Icon name="book" size={17}/>工程与操作指南</button></nav><div className="header-tools"><span className="offline"><i/>离线就绪</span><button className="icon-button" title="导出存档" aria-label="导出存档" onClick={()=>{download(`MineSim-${Math.floor(state.time)}.json`,JSON.stringify(state,null,2));setNotice('存档已导出，可在另一台电脑导入。');}}><Icon name="download"/></button><button className="icon-button" title="重置模拟" disabled={inLesson} aria-label="重置模拟" onClick={()=>setModal('reset')}><Icon name="reset"/></button></div></header>
     <div className="workspace">
       <aside className="sidebar"><div className="mine-heading"><span className="eyebrow">MINE OVERVIEW</span><h1>{mine.name}</h1><p>地下开采 · 铜锌多金属矿</p><span className="pill">教学模拟 / 概念矿山</span></div>
         <div className="section-heading"><span>采场资源树</span><span className="muted">{complete} / 6 完成</span></div>
         {[-240,-360].map(level=><section className="level-group" key={level}><h2><Icon name="layers" size={16}/>{level} m 中段 <span>3 采场</span></h2>{mine.stopes.filter(x=>x.level===level).map(m=>{const s=state.stopes.find(x=>x.id===m.id)!;const locked=!!m.prerequisite&&state.stopes.find(x=>x.id===m.prerequisite)?.stage!=='complete';return <button key={m.id} className={`stope-item ${selected===m.id?'selected':''}`} onClick={()=>setSelected(m.id)} aria-pressed={selected===m.id}><span className={`stope-symbol ${s.stage==='complete'?'done':''}`}><Icon name={s.stage==='complete'?'check':'cube'} size={18}/></span><span><b>{m.id}<small>{m.name}</small></b><em>{locked?'待前序采场验收':stageLabels[s.stage]}</em></span>{selected===m.id&&<span className="selected-bar"/>}</button>;})}</section>)}
-        <div className="sidebar-bottom"><span className="eyebrow">PRODUCTION OBJECTIVE</span><p>完成一个采场的完整生命周期</p><div className="thin-progress"><i style={{width:`${complete/6*100}%`}}/></div><div className="objective-count"><strong>{complete}<small> / 6</small></strong><span>采场已验收</span></div><button className="text-button" onClick={()=>upload.current?.click()}>导入演示存档</button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e=>void importSave(e.target.files?.[0])}/></div>
+        <div className="sidebar-bottom"><span className="eyebrow">PRODUCTION OBJECTIVE</span><p>完成一个采场的完整生命周期</p><div className="thin-progress"><i style={{width:`${complete/6*100}%`}}/></div><div className="objective-count"><strong>{complete}<small> / 6</small></strong><span>采场已验收</span></div><button className="text-button" disabled={inLesson} onClick={()=>upload.current?.click()}>导入演示存档</button><input ref={upload} type="file" accept=".json,application/json" hidden onChange={e=>void importSave(e.target.files?.[0])}/></div>
       </aside>
       <main className="main"><div className="page-title"><div><span className="eyebrow">OPERATIONS CONTROL</span><h2>矿山运行总览</h2></div><div className="simulation-tag"><Icon name="clock" size={16}/><span>模拟时钟 <b>{stamp(state.time)}</b></span><span className={`run-tag ${running?'live':''}`}>{running?'运行中':'已暂停'}</span></div></div>
         <section className="metrics" aria-label="矿山指标"><div className="metric"><span>累计提升至地表 <Icon name="lift" size={17}/></span><strong>{fmt(state.surface)}<small>t</small></strong><em>计划总矿量 3,600 t</em></div><div className="metric"><span>井底矿仓 <Icon name="cube" size={17}/></span><strong>{fmt(state.bin)}<small>/ 180 t</small></strong><div className="mini-bar"><i style={{width:`${state.bin/180*100}%`}}/></div></div><div className="metric"><span>通风状态 <Icon name="fan" size={17}/></span><strong className={state.systems.fan?'green':'amber'}>{state.systems.fan?'运行正常':'已停机'}</strong><em>示意通风路径 · 非网络解算</em></div><div className="metric"><span>集水仓水位 <Icon name="water" size={17}/></span><strong className={state.water>=65?'amber':''}>{fmt(state.water)}<small>%</small></strong><em>{state.water>=65?'高水位联锁已触发':'演示联锁阈值 65%'}</em></div></section>
-        <section className="viewport-panel"><div className="viewport-top"><div><span className="view-dot"/><b>{view==='overview'?'矿山全景剖视':'采场局部观察'}</b><span className="subtle"> / {selected}</span></div><div className="segmented"><button className={view==='overview'?'on':''} onClick={()=>setView('overview')}>全景</button><button className={view==='focus'?'on':''} onClick={()=>setView('focus')}>局部</button></div></div>
+        <section className="viewport-panel" id="mine-viewport" tabIndex={-1}>
+          <div className="viewport-top view-select">
+            <b>{selected} · {meta.level} m 中段</b>
+            <div className="segmented" role="group" aria-label="观察视图">
+              {(['section','focus','overview'] as const).map(mode =>
+                <button key={mode} aria-pressed={view===mode} className={view===mode?'on':''} onClick={()=>setView(mode)}>
+                  {{section:'采场剖面',focus:'三维局部',overview:'矿山全景'}[mode]}
+                </button>
+              )}
+            </div>
+          </div>
+          {view==='section' ? <StopeSection key={selected} selected={selected} state={state}/> : (
           <div className="scene"><MineView state={state} selected={selected} onSelect={setSelected} view={view} air={air} rock={rock} reset={cameraReset}/><div className="scene-caption"><span>MS–01 / UNDERGROUND</span><p>竖井开拓 · 斜坡道辅助</p></div><div className="scene-controls"><button aria-pressed={rock} className={rock?'on':''} onClick={()=>setRock(!rock)} title="显示或隐藏围岩"><Icon name="layers" size={17}/>围岩</button><button aria-pressed={air} className={air?'on':''} onClick={()=>setAir(!air)}><Icon name="fan" size={17}/>风流</button><button onClick={()=>setCameraReset(x=>x+1)} title="复位视角" aria-label="复位视角"><Icon name="reset" size={17}/></button></div><div className="scene-legend"><span><i className="ore"/>矿体 / 原矿</span><span><i className="void"/>采空区</span><span><i className="fill"/>充填体</span><span><i className="air"/>风流示意</span></div><div className="scene-hint">拖动旋转 · 滚轮缩放 · 点击采场</div></div>
-          <div className="playback"><button className={`play-button ${running?'playing':''}`} onClick={()=>setRunning(!running)}><Icon name={running?'pause':'play'} size={17}/>{running?'暂停模拟':'运行模拟'}</button><div className="speed"><span>速度</span>{[1,4,12].map(n=><button key={n} aria-pressed={speed===n} className={speed===n?'on':''} onClick={()=>setSpeed(n)}>{n}×</button>)}</div><span className="time-note">压缩教学时间</span></div>
+          )}
+          {(inLesson || view === 'section') && <div className="lesson-launch">
+            <div><strong>{inLesson?'S-01 出矿演练中':'S-01 出矿演练'}</strong>
+              <small>{inLesson?'演练进度单独计时，可随时返回原矿山。':'从首车装矿前开始观察，保留当前矿山进度。'}</small></div>
+            <button onClick={toggleLesson}>{inLesson?'结束演练并返回':'进入出矿演练'}</button>
+          </div>}
+          <div className="playback"><a className="jump-control" href="#mine-actions">当前作业</a><button className={`play-button ${running?'playing':''}`} onClick={()=>setRunning(!running)}><Icon name={running?'pause':'play'} size={17}/>{running?'暂停模拟':'运行模拟'}</button><div className="speed"><span>速度</span>{[1,4,12].map(n=><button key={n} aria-pressed={speed===n} className={speed===n?'on':''} onClick={()=>setSpeed(n)}>{n}×</button>)}</div><span className="time-note">压缩教学时间</span></div>
         </section>
         <section className="haul-ledger" aria-label="运输交接记录">
           <div><span>运输车 · 全矿在途</span><b>{fmt(state.stopes.reduce((n, st) => n + st.truck.cargo, 0))} t</b></div>
@@ -53,8 +102,8 @@ export default function App(){
       </main>
       <aside className="inspector"><div className="inspector-heading"><span className="eyebrow">STOPE CONTROL</span><div><h2>{selected}</h2><span className={`stage-badge ${st.stage==='complete'?'complete':''}`}>{stageLabels[st.stage]}</span></div><p>{meta.name} <span> / {meta.level} m 中段</span></p></div>
         <div className="stope-stats"><div><span>原位矿石</span><b>{fmt(st.solid)} <small>t</small></b></div><div><span>待出矿量</span><b>{fmt(st.broken)} <small>t</small></b></div></div>
-        <section className="workflow"><div className="section-heading"><h3>生产循环</h3><span className="muted">{Math.min(stepIndex[st.stage]+1,8)} / 8</span></div><ol>{steps.map((label,i)=>{const current=stepIndex[st.stage]===i,done=stepIndex[st.stage]>i;return <li className={`${current?'current':''} ${done?'finished':''}`} key={label}><span className="step-number">{done?<Icon name="check" size={13}/>:String(i+1).padStart(2,'0')}</span><div><b>{label}</b>{current&&<small>{st.job?pausedJob??(running?'工序进行中':'模拟暂停'):st.stage==='curing'?`养护进度 ${Math.floor(st.cure)}%`:'当前工序'}</small>}</div>{done&&<span className="step-done">完成</span>}{current&&<span className="current-dot"/>}</li>;})}</ol></section>
-        <section className="action-panel"><div className="section-heading"><h3>{st.stage==='complete'?'循环已完成':'当前作业'}</h3><Icon name="info" size={16}/></div><p>{explanations[st.stage]}</p>
+        <a className="jump-control back-to-mine" href="#mine-viewport">返回矿山视图</a><section className="workflow"><div className="section-heading"><h3>生产循环</h3><span className="muted">{Math.min(stepIndex[st.stage]+1,8)} / 8</span></div><ol>{steps.map((label,i)=>{const current=stepIndex[st.stage]===i,done=stepIndex[st.stage]>i;return <li className={`${current?'current':''} ${done?'finished':''}`} key={label}><span className="step-number">{done?<Icon name="check" size={13}/>:String(i+1).padStart(2,'0')}</span><div><b>{label}</b>{current&&<small>{st.job?pausedJob??(running?'工序进行中':'模拟暂停'):st.stage==='curing'?`养护进度 ${Math.floor(st.cure)}%`:'当前工序'}</small>}</div>{done&&<span className="step-done">完成</span>}{current&&<span className="current-dot"/>}</li>;})}</ol></section>
+        <section className="action-panel" id="mine-actions" tabIndex={-1}><div className="section-heading"><h3>{st.stage==='complete'?'循环已完成':'当前作业'}</h3><Icon name="info" size={16}/></div><p>{explanations[st.stage]}</p>
           {st.stage==='drilled'&&<label className="clearance"><input type="checkbox" checked={st.cleared} onChange={e=>setState(s=>clearance(s,selected,e.target.checked))}/>已完成模拟撤人、警戒与封闭</label>}
           {st.stage==='ventilating'&&<div className="contaminant"><div><span>污染指数（无量纲）</span><b>{st.contaminant.toFixed(1)}</b></div><div className="thin-progress"><i style={{width:`${st.contaminant}%`,background:st.contaminant>10?'var(--amber)':'var(--accent)'}}/></div><small>演示检查条件 ≤ 10，随后手动放行</small></div>}
           {(st.job||st.stage==='curing')&&<div className="job-progress"><div><span>{st.job?pausedJob??'工序进度':'养护演示'}</span><b>{Math.floor(st.job?.progress??st.cure)}%</b></div><div className="thin-progress"><i style={{width:`${st.job?.progress??st.cure}%`}}/></div></div>}
@@ -63,8 +112,10 @@ export default function App(){
         </section><div className="engineering-note"><Icon name="book" size={17}/><p>几何、速率与阈值均为教学假设。<button onClick={()=>setModal('help')}>查看工程边界与依据</button></p></div>
       </aside>
     </div>
-    <footer className="statusbar"><span><i/>{saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.2 · 本地版</span></footer>
+    <footer className="statusbar"><span><i/>{inLesson?'演练会话 · 原矿山进度已保留':saveStatus}</span><span>矿量守恒：{fmt(totalSolid)} 原位 + {fmt(totalBroken)} 崩落 + {fmt(state.bin)} 矿仓 + {fmt(state.stopes.reduce((n, st) => n + st.truck.cargo, state.skip.cargo))} 在途 + {fmt(state.surface)} 地表 = 3,600 t</span><span>MineSim 0.3 · 本地版</span></footer>
     {notice&&<div className="toast" role="status">{notice}</div>}
-    {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>从一块矿石，到一个完整循环。</h2><p>MineSim 是地下金属矿山教学原型。选择采场、执行当前工序，观察生产与辅助系统的联动。</p><h3>三分钟演示</h3><ol><li>选择 S-01，点击「开始采准」，将速度设为 4×。</li><li>采准结束后开始凿岩；确认模拟撤人警戒后执行爆破。</li><li>观察污染指数下降，达到阈值后点击「检查并放行」。</li><li>启动出矿运输，观察采场、矿仓与地表矿量变化。</li><li>开始充填，等待养护演示结束，手动验收，解锁 S-02。</li><li>试着关闭通风机、提升系统或排水泵，观察联锁与日志。</li></ol><h3>已实现与简化边界</h3><p>三中段、六采场；预设井巷、抽象采准与凿岩；单采场状态机；矿量守恒；污染衰减、集水仓和矿仓模型；本地存档。风流粒子只表示路径，未求解风网。辅助斜坡道与井架为概念几何。</p><p>矿体稳固性、采场尺寸、开采顺序与充填强度均未完成工程核验。S-01 至 S-06 串行解锁仅用于展示工序依赖，不是推荐的实际回采顺序。矿量不含损失、贫化和选矿；时间、65% 水位和污染指数 10 均为演示参数。</p><h3>工程依据与待核验项</h3><p>爆后气体监测与再进入条件参考 NIOSH 研究；模型保留「通风后检查」的概念，未引用其中数值作为现场标准。</p><p><a href="https://stacks.cdc.gov/view/cdc/227865" target="_blank" rel="noreferrer">NIOSH · Evaluation of Post-blast Re-entry Times Based on Gas Monitoring of Return Air</a></p><p>请指导老师核验：采矿方法适用条件、采场结构与采准关系、回采顺序、充填体强度及养护判据、通风与排水设计。更多记录见项目 docs 文件夹。</p><h3>离线与存档</h3><p>发行版 MineSim.html 可以直接双击打开，不依赖网络或 Node.js。浏览器自动存档可能受文件路径与隐私设置影响，比赛前请导出 JSON 备份。导入会校验工序和矿量一致性。</p></>}</section></div>}
+    {modal&&<div className="modal-backdrop" onClick={()=>setModal(null)}><section className="modal" role="dialog" aria-modal="true" aria-label={modal==='help'?'工程与操作指南':'重置模拟'} onClick={e=>e.stopPropagation()}><button className="modal-close icon-button" aria-label="关闭对话框" onClick={()=>setModal(null)} autoFocus><Icon name="close"/></button>{modal==='reset'?<><span className="eyebrow">NEW SIMULATION</span><h2>开始新的矿山模拟？</h2><p>当前进度将被替换。需要保留时，请先取消并导出存档。</p><div className="dialog-actions"><button onClick={()=>setModal(null)}>取消</button><button className="primary-action" onClick={()=>{setRunning(false);setState(initialState());setSelected('S-01');setModal(null);setNotice('新模拟已建立。');}}>重置并开始</button></div></>:<><span className="eyebrow">FIELD GUIDE / MS–01</span><h2>从一块矿石，到一个完整循环。</h2><p>MineSim 是地下金属矿山教学原型。选择采场、执行当前工序，观察生产与辅助系统的联动。</p><h3>观察典型采场</h3><p>在「采场剖面」选择构造标注，沿矿体往下找到出矿点。切换「三维局部」观察巷道在剖面前后的延伸。「进入出矿演练」会暂停当前矿山并打开独立样例，点击「启动出矿运输」后可跟随第一车矿。结束演练即可回到原进度。</p><h3>生产循环</h3><ol><li>选择 S-01，点击「开始采准」，将速度设为 4×。</li><li>采准结束后开始凿岩；确认模拟撤人警戒后执行爆破。</li><li>观察污染指数下降，达到阈值后点击「检查并放行」。</li><li>启动出矿运输，观察采场、矿仓与地表矿量变化。</li><li>开始充填，等待养护演示结束，手动验收，解锁 S-02。</li><li>试着关闭通风机、提升系统或排水泵，观察联锁与日志。</li></ol><h3>已实现与简化边界</h3><p>三中段、六采场；预设井巷、抽象采准与凿岩；单采场状态机；矿量守恒；污染衰减、集水仓和矿仓模型；本地存档。风流粒子只表示路径，未求解风网。辅助斜坡道与井架为概念几何。</p><p>矿体稳固性、采场尺寸、开采顺序与充填强度均未完成工程核验。S-01 至 S-06 串行解锁仅用于展示工序依赖，不是推荐的实际回采顺序。矿量不含损失、贫化和选矿；时间、65% 水位和污染指数 10 均为演示参数。</p><h3>典型采场的工程依据</h3><p>本图采用一种横向布置。下盘巷道经穿脉进路接入矿体，剖面把上部作业位置与下部出矿点放在同一张图上。剖面线长和矿量之间没有换算关系。</p>
+      <p><a href="https://www.sec.gov/Archives/edgar/data/1517006/000095010324015266/dp219515_ex9601.htm" target="_blank" rel="noreferrer">Cerro Los Gatos 技术报告 · §13.6.9，图 13.13</a></p>
+      <p>离线包的 docs/SECTION_BASIS.md 列出三个矿山案例、所用图号和页码，并记录本项目合并的转运环节与待核验的布置。</p><h3>工程依据与待核验项</h3><p>爆后气体监测与再进入条件参考 NIOSH 研究；模型保留「通风后检查」的概念，未引用其中数值作为现场标准。</p><p><a href="https://stacks.cdc.gov/view/cdc/227865" target="_blank" rel="noreferrer">NIOSH · Evaluation of Post-blast Re-entry Times Based on Gas Monitoring of Return Air</a></p><p>请指导老师核验：采矿方法适用条件、采场结构与采准关系、回采顺序、充填体强度及养护判据、通风与排水设计。更多记录见项目 docs 文件夹。</p><h3>离线与存档</h3><p>发行版 MineSim.html 可以直接双击打开，不依赖网络或 Node.js。浏览器自动存档可能受文件路径与隐私设置影响，比赛前请导出 JSON 备份。导入会校验工序和矿量一致性。</p></>}</section></div>}
   </div>;
 }

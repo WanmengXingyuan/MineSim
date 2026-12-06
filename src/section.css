@@ -1,0 +1,121 @@
+.stope-section {
+  --ss-ink: #263933;
+  --ss-secondary: #475e56;
+  --ss-sheet: #e8ece2;
+  background: var(--ss-sheet);
+  color: var(--ss-ink);
+  container-type: inline-size;
+  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+}
+.ss-header, .ss-header > div, .ss-caption, .ss-features {
+  display: flex;
+  align-items: center;
+}
+.ss-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  padding: 12px 18px;
+  border-bottom: 1px solid #adbbae;
+}
+.ss-header > div { gap: 10px; }
+.ss-header b {
+  font-family: "Consolas", monospace;
+  font-size: 16px;
+  letter-spacing: .02em;
+  color: #426256;
+}
+.ss-header h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.ss-header span, .ss-caption span {
+  color: var(--ss-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ss-drawing {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 460px;
+  background: #d9dfd4;
+  overflow: hidden;
+}
+.ss-drawing text { font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+.ss-wall-label {
+  fill: #51665a;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: .13em;
+}
+.ss-datum path { stroke: #6c8174; stroke-dasharray: 3 4; }
+.ss-datum text { fill: #455e52; font-size: 15px; font-variant-numeric: tabular-nums; }
+.ss-drive path, .ss-end-drift {
+  fill: #324849;
+  stroke: #62756b;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.ss-drive.ss-planned path {
+  fill: #b4bfb3;
+  fill-opacity: .7;
+  stroke: #536b61;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.ss-floor-line { stroke: #b2c9ba; stroke-width: .8; fill: none; }
+.ss-feature-focus { fill: none; stroke: #2c6352; stroke-width: 2.5; stroke-dasharray: 5 3; pointer-events: none; }
+.ss-panel-outline {
+  stroke: #a6743b;
+  stroke-dasharray: 5 4;
+  stroke-width: 1.6;
+  cursor: pointer;
+}
+.ss-panel-outline.is-selected { stroke: #88531f; stroke-width: 2; }
+.ss-note { cursor: pointer; }
+.ss-note .ss-leader { fill: none; stroke: #6c7e73; stroke-width: 1.4; }
+.ss-note rect { fill: #e4e9df; stroke: #9eaea0; }
+.ss-note text { fill: #33493d; font-size: 14px; font-weight: 550; }
+.ss-note.is-selected rect { fill: #2e5346; stroke: #244537; }
+.ss-note.is-selected text { fill: #f5fbef; }
+.ss-note.is-selected .ss-leader { stroke: #315c48; stroke-width: 2.4; }
+.ss-caption {
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid #adbbae;
+  border-bottom: 1px solid #bfcdbf;
+  padding: 8px 16px;
+  background: #dce5da;
+}
+.ss-caption strong { font-size: 13px; font-weight: 600; }
+.ss-features { flex-wrap: wrap; gap: 4px 7px; padding: 11px 14px 0; }
+.ss-features button {
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ss-secondary);
+}
+.ss-features button:hover:not(:disabled), .ss-features button[aria-pressed="true"] {
+  background: #cedacf;
+  border-color: #9db4a2;
+  color: #193b2d;
+}
+.ss-features button:focus-visible { outline: 2px solid #365e49; outline-offset: 1px; }
+.ss-description {
+  min-height: 3.7em;
+  margin: 0;
+  padding: 8px 18px 14px;
+  color: #344c3f;
+  font-size: 14px;
+  line-height: 1.65;
+}
+@container (max-width: 450px) {
+  .ss-header { padding: 10px 12px; }
+  .ss-header > div { gap: 6px; }
+  .ss-note text { font-weight: 700; }
+  .ss-wall-label, .ss-datum text { font-size: 18px; }
+  .ss-features { gap: 4px; padding: 8px 7px 0; }
+  .ss-features button { padding: 6px; }
+  .ss-description { min-height: 5em; padding: 7px 12px 12px; }
+}

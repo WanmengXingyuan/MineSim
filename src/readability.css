@@ -1,0 +1,11 @@
+/* Operational text stays readable on projectors; compact metadata remains secondary. */
+:root{font-size:16px}
+.brand small,.eyebrow,.muted,.pill,.level-group h2 span,.stope-item small,.stope-item em,.sidebar-bottom p,.objective-count span,.metric em,.metric>span,.simulation-tag,.run-tag,.subtle,.scene-caption span,.scene-caption p,.scene-controls button,.scene-legend span,.scene-hint,.speed,.speed button,.time-note,.system-row small,.log-entry,.log-entry time,.stage-badge,.stope-stats span,.stope-stats small,.workflow li small,.step-done,.contaminant>div:first-child,.job-progress>div:first-child,.contaminant small,.engineering-note p,.engineering-note button,.statusbar{font-size:12px}
+.topbar nav,.sidebar>.section-heading,.level-group h2,.stope-item b,.text-button,.viewport-top>div:first-child,.segmented button,.play-button,.section-heading h3,.system-row b,.inspector-heading p,.workflow li b,.action-panel p,.primary-action,.clearance,.success-card{font-size:14px}
+.action-panel .block-reason{font-size:12px}
+.metric em{white-space:normal;line-height:1.5}
+.metrics{align-items:stretch}.metric strong{margin-top:14px}
+.log-list{height:165px}.log-entry{line-height:1.7}
+.step-number{font-size:11px}
+@media(max-width:1250px){.metric strong.green,.metric strong.amber{font-size:17px}.scene-hint{display:none}.sidebar>.section-heading{font-size:12px}.brand small{font-size:11px}.simulation-tag>span:first-of-type{font-size:12px}}
+@media(max-width:720px){.brand small,.statusbar,.scene-legend span{font-size:11px}.scene-controls button{font-size:12px}.stope-item b{font-size:13px}.scene-caption span{font-size:11px}.action-panel p,.workflow li b{font-size:13px}.metric strong.green,.metric strong.amber{font-size:20px}}

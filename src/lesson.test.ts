@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { act, initialState, tick, toggleSystem } from './engine';
+import { act, initialState, mine, passInventory, tick, toggleSystem } from './engine';
 import { advanceLessonClock, createMuckingLesson, firstTruckLoaded, nextUnloading, nextTruckUnloading } from './lesson';
 import { createPlaybackClock } from './playbackClock';
 
@@ -45,6 +45,7 @@ it('stops a fast lesson frame at the sixth bucket, then lets ordinary playback c
   const snapshot=advanceLessonClock(before,3);
   expect(snapshot.time-start.time).toBe(45);
   expect(firstTruckLoaded(snapshot)).toBe(true);
+  expect(nextUnloading(snapshot,true)).toBe(snapshot);
   expect(snapshot.stopes[0].loader).toEqual({phase:'return',progress:0,cargo:0});
   expect(snapshot.stopes[0].truck).toEqual({position:0,cargo:30});
   expect(snapshot.stopes[0].broken).toBe(570);
@@ -63,6 +64,10 @@ it('locates the parked full truck without bypassing inventory or interlocks, the
   expect(first.unload).toEqual({phase:'raise',progress:0,load:30});
   expect(first.truck).toEqual({position:1,cargo:30});
   expect(first.broken).toBe(570);
+  // Six actual bucket cycles, clearance of the last bucket, then the full loaded haul.
+  const expectedArrival=45+1.5+mine.simulation.truckLeg;
+  expect(arrived.time-start.time).toBeGreaterThanOrEqual(expectedArrival);
+  expect(arrived.time-start.time).toBeLessThanOrEqual(expectedArrival+.25);
   expect(arrived.bin+arrived.skip.cargo+arrived.surface).toBe(0);
   const pouring=tick(arrived,4.5);
   expect(nextTruckUnloading(pouring)).toBe(pouring);
@@ -72,9 +77,11 @@ it('locates the parked full truck without bypassing inventory or interlocks, the
   const stopped=toggleSystem(start,'fan');
   expect(nextTruckUnloading(stopped)).toBe(stopped);
   let blocked=toggleSystem(start,'hoist');
-  for(let i=0;i<6;i++) blocked=tick(nextTruckUnloading(blocked),8);
+  const parkedLoads=(mine.simulation.binCapacity+mine.simulation.passCapacity)/mine.simulation.truckCapacity;
+  for(let i=0;i<parkedLoads;i++) blocked=tick(nextTruckUnloading(blocked),8);
   blocked=nextTruckUnloading(blocked);
   expect(blocked.bin).toBe(180);
+  expect(passInventory(blocked)).toBe(60);
   expect(blocked.stopes[0].unload).toBeNull();
   expect(blocked.stopes[0].truck).toEqual({position:1,cargo:30});
   expect(nextTruckUnloading(blocked)).toBe(blocked);

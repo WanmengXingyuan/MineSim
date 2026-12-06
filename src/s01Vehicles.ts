@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { vehicleOreHeap } from './s01VehicleOre';
 import { createFleetTrim, createLiftCylinders, finishFleetPaint, tireCasing } from './s01FleetFinish';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import type { Stope } from './engine';
+import {lastTruckReturning, type Stope} from './engine';
 import mine from './data/mine.json';
 import { S01_LAYOUT } from './s01Layout';
-import { LOADER_ROUTE, loaderPose, smoothStep as smooth } from './s01Route';
+import { loaderPose, smoothStep as smooth } from './s01Route';
+import { truckRoutePose, wheelTravelPerCycle } from './s01TruckRoute';
 import { dumpAngle } from './s01Discharge';
 import { makeBedLoad } from './s01BedLoad';
 import { createBucketTransfer } from './s01BucketTransfer';
@@ -134,7 +135,7 @@ export function createS01Vehicles() {
   function wheels(parent: Group, center: number, radius: number, track: number, thickness: number) {
     const pair: Group[]=[];
     for (const sign of [-1,1]) {
-      const wheel=group(parent,[center,radius,sign*track/2]); pair.push(wheel);
+      const wheel=group(parent,[center,radius,sign*track/2]); wheel.name='车轮';pair.push(wheel);
       const tire=part(wheel,tireCasing(radius,thickness),rubber);
       tire.rotation.x=Math.PI/2;
       const hub=part(wheel,new THREE.CylinderGeometry(radius*.49,radius*.49,thickness+.045,12),ochre);
@@ -302,12 +303,12 @@ export function createS01Vehicles() {
   function update(st: Stope) {
     const cycle=st.loader;
     const t=clamp(cycle.progress,0,1);
-    const parkedAfterLastLoad=st.stage==='empty' && st.truck.position===1 && st.removed>0;
-    const show=parkedAfterLastLoad || st.stage==='ready' || st.truck.cargo>0 || cycle.cargo>0 ||
+    const clearingTip=lastTruckReturning(st);
+    const show=clearingTip || st.stage==='ready' || st.truck.cargo>0 || cycle.cargo>0 ||
       (st.stage==='ventilating' && st.removed>0);
     root.visible=show;
     if(!show) return;
-    loader.visible=!parkedAfterLastLoad;
+    loader.visible=!clearingTip;
 
     // Curls and lift are angles about local Z. Subtract boom pitch to control
     // the bucket's absolute orientation and keep ore cradled through the approach.
@@ -349,11 +350,16 @@ export function createS01Vehicles() {
     bucketOre.position.set(.65+toe*(.60-.51*narrow),-.17,0);
     for(const wheel of loaderWheels) wheel.rotation.z=pose.rollingDistance/.70;
 
-    truck.position.set(lerp(LOADER_ROUTE.truckLoadX,layout.passX,st.truck.position),layout.floorY,layout.transferZ);
+    const returning=st.truck.position>0 && st.truck.cargo===0 && !st.unload;
+    const travel=truckRoutePose(st.truck.position,returning);
+    truck.position.set(travel.x,layout.floorY,travel.z);
+    truck.rotation.y=travel.heading;
     const loadInBed=passBedTonnes(st,st.truck.cargo+cycle.cargo*discharge.deposited);
     setTruckOreTonnes(loadInBed,passHeapOffset(st));
     passDischarge.update(st);
-    for(const wheel of truckWheels) wheel.rotation.z=(layout.passX-LOADER_ROUTE.truckLoadX)*st.truck.position/.83;
+    const priorOre=st.removed-cycle.cargo-(st.unload?.load??st.truck.cargo);
+    const finishedTrips=Math.max(0,Math.ceil(priorOre/mine.simulation.truckCapacity-1e-8)-(returning?1:0));
+    for(const wheel of truckWheels)wheel.rotation.z=(finishedTrips*wheelTravelPerCycle+travel.rollingDistance)/.83;
   }
   return {group:root,update};
 }

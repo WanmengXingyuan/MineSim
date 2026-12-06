@@ -2,8 +2,8 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {State,Stope} from './engine';
-import {jobBlocked,mine,previewTruckDischarge,stageLabels} from './engine';
-import {S01_LAYOUT as L} from './s01Layout';
+import {jobBlocked,lastTruckReturning,mine,previewTruckDischarge,stageLabels} from './engine';
+import {S01_LAYOUT as L,TIP} from './s01Layout';
 import {createS01Vehicles} from './s01Vehicles';
 import {createContents} from './s01Contents';
 import {rockShell,stoneTexture} from './s01Rock';
@@ -21,13 +21,15 @@ const directions:Record<string,Walk>={KeyW:'forward',ArrowUp:'forward',KeyS:'bac
 const clamp=T.MathUtils.clamp;
 function stationFov(location:Station,aspect:number){
   if(location==='loading')return aspect<1.55?66:47;
-  if(location==='pass')return aspect<1.1?75:59;
+  if(location==='pass')return aspect<1?85:78;
   return 71;
 }
 
 function displayPose(st:Stope,state:State,dt:number):Stope{
-  if(dt<=0||st.job?.kind!=='muck'||jobBlocked(state,st))return st;
+  if(dt<=0||jobBlocked(state,st))return st;
   const cfg=mine.simulation;
+  if(lastTruckReturning(st))return {...st,truck:{...st.truck,position:Math.max(0,st.truck.position-dt/cfg.truckLeg)}};
+  if(st.job?.kind!=='muck')return st;
   const departing=st.truck.cargo>0&&(st.truck.cargo>=cfg.truckCapacity||st.broken===0&&st.loader.cargo===0);
   const movingBucket=st.loader.phase==='return'||(st.truck.position===0&&!departing);
   const loader=movingBucket ? {
@@ -44,9 +46,10 @@ function displayPose(st:Stope,state:State,dt:number):Stope{
 
 function groundIsClear(x:number,z:number){
   const cross=Math.abs(x)<L.crosscutWidth/2-.45&&z>2.65&&z<L.transferZ+.5;
-  const haul=Math.abs(z-L.transferZ)<L.haulWidth/2-.45&&x>L.passX-3.4&&x<13.8;
+  const haul=Math.abs(z-L.transferZ)<L.haulWidth/2-.45&&x>TIP.haulWest+.65&&x<13.8;
   const bay=x>-1.3&&x<9.9&&z>17.1&&z<26.1;
-  return cross||haul||bay;
+  const passApproach=Math.abs(x-TIP.x)<2.8 && z>=L.transferZ && z<TIP.edgeZ-1.5;
+  return cross||haul||bay||passApproach;
 }
 function destroyScene(scene:T.Scene,renderer:T.WebGLRenderer){
   const geos=new Set<T.BufferGeometry>(),mats=new Set<T.Material>(),textures=new Set<T.Texture>();
@@ -131,7 +134,7 @@ export default function S01Showcase(props:Props){
       return part;
     }
     const backplate=new T.Mesh(new T.PlaneGeometry(350,350),new T.MeshStandardMaterial({color:0x28343a,roughness:.98}));
-    backplate.position.y=-3.55;backplate.rotation.x=-Math.PI/2;backplate.receiveShadow=true;scene.add(backplate);
+    backplate.position.y=-14;backplate.rotation.x=-Math.PI/2;backplate.receiveShadow=true;scene.add(backplate);
     let mode:CameraMode|null=null,yaw=0,pitch=0,drag:number|null=null,mx=0,my=0;
     const eye=new T.Vector3();
     let frame=0,last=0,tracked=false,inView=true,disposed=false,continuous=false;
@@ -150,11 +153,11 @@ export default function S01Showcase(props:Props){
         yaw=Math.atan2(-.95-eye.x,eye.z-L.transferZ);
         pitch=Math.atan2(2.24-eye.y,Math.hypot(eye.x+.95,L.transferZ-eye.z));
       } else if(location==='pass'){
-        // Look across the rear pivot and central grate from the near-side wall.
-        eye.set(L.passX+8.0,3.02,L.transferZ+2.85);
-        const targetX=L.passX+1.25;
-        yaw=Math.atan2(targetX-eye.x,eye.z-L.transferZ);
-        pitch=Math.atan2(2.32-eye.y,Math.hypot(targetX-eye.x,L.transferZ-eye.z));
+        // East wall observation recess overlooks the road edge, open lip and recessed grizzly.
+        eye.set(TIP.x+6.5,4.6,TIP.edgeZ+2.99);
+        const targetZ=TIP.edgeZ-.71;
+        yaw=Math.atan2(TIP.x-eye.x,eye.z-targetZ);
+        pitch=Math.atan2(.90-eye.y,Math.hypot(TIP.x-eye.x,targetZ-eye.z));
       } else if(location==='bay'){
         eye.set(8.45,1.77,17.75);yaw=Math.atan2(-8.45,17.75-23.35);pitch=.07;
       } else {
@@ -272,7 +275,7 @@ export default function S01Showcase(props:Props){
       if(newSnapshot||previousSpeed!==p.speed||previousRunning!==p.running){
         snapshotAt=now;previousState=p.state;previousRunning=p.running;previousSpeed=p.speed;
       }
-      const movingFleet=p.running&&st.job?.kind==='muck'&&!jobBlocked(p.state,st);
+      const movingFleet=p.running&&(st.job?.kind==='muck'||lastTruckReturning(st))&&!jobBlocked(p.state,st);
       const poseTime=movingFleet?clamp((now-snapshotAt)*p.speed/1000,0,.25):0;
       if(newSnapshot||modeChanged){
         assembly(p.cameraMode).contents.update(st);
@@ -291,7 +294,7 @@ export default function S01Showcase(props:Props){
       last=now;renderer.render(scene,camera);
       if(mode==='cutaway'){
         const a=placeLabel(drawLabel.current,0,.8,L.drawZ+1.5);
-        const b=placeLabel(haulLabel.current,L.passX+L.grateOffsetX,.1,L.transferZ);
+        const b=placeLabel(haulLabel.current,TIP.x,TIP.grizzlyY,(TIP.edgeZ+TIP.farZ)/2);
         if(a!==undefined&&b!==undefined&&Math.abs(a-b)<92&&haulLabel.current)haulLabel.current.style.visibility='hidden';
       }
       continuous=Boolean(movingFleet||held.current.size||orbitMoved);

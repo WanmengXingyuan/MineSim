@@ -1,7 +1,8 @@
 import * as T from 'three';
-import {S01_LAYOUT as L} from './s01Layout';
+import {S01_LAYOUT as L,TIP} from './s01Layout';
 import {rockNoise,sequence} from './s01Rock';
 import {haulRoadMaterial} from './s01Materials';
+import {createTipStation} from './s01TipStation';
 
 function enamelSign(text:string,sub:string){
   const c=document.createElement('canvas');c.width=512;c.height=192;
@@ -42,7 +43,8 @@ export function addServices(parent:T.Group,rock:T.Texture){
     for(let i=0;i<uv.count;i++){
       const xx=pos.getX(i)+x,zz=pos.getZ(i)+z;
       uv.setXY(i,xx*.62,zz*.62);
-      const contact=y<L.upperY?Math.max(lane(xx,zz,true),lane(xx,zz,false)):0;
+      const tipTrack=zz>L.transferZ+2?Math.exp(-Math.pow((Math.abs(xx-TIP.x)-1.06)/.38,2)):0;
+      const contact=y<L.upperY?Math.max(lane(xx,zz,true),lane(xx,zz,false),tipTrack):0;
       const mix=.12+.72*contact;
       const shade=dust.clone().lerp(wheelPath,mix);
       shade.multiplyScalar(.80+.22*rockNoise(xx*.9,0,zz*.8)+.13*rockNoise(xx*.21,0,zz*.18));
@@ -53,24 +55,20 @@ export function addServices(parent:T.Group,rock:T.Texture){
   }
   // Slight lift avoids coplanar floor flicker. Dressed running surface follows the transport centre lines.
   gravel(6.2,26.1,0,.032,12.7);
-  const throatX=L.passX+L.grateOffsetX, throatHalfX=2.15,throatHalfZ=2.35;
-  const lo=throatX-throatHalfX,hi=throatX+throatHalfX;
-  const west=L.passX-4.8,east=14.5;
-  gravel(lo-west,7.35,(lo+west)/2,.036,L.transferZ);
-  gravel(east-hi,7.35,(hi+east)/2,.036,L.transferZ);
-  const sideWidth=7.35/2-throatHalfZ;
-  for(const side of [-1,1])gravel(hi-lo,sideWidth,throatX,.036,L.transferZ+side*(throatHalfZ+sideWidth/2));
-  gravel(10,6,4.7,.042,20.7);
+  const west=TIP.haulWest,east=14.5;
+  gravel(east-west,7.35,(west+east)/2,.036,L.transferZ);
+  const driftEdge=L.transferZ+3.675,padStart=TIP.edgeZ-5.7;
+  gravel(8.60,padStart-driftEdge,TIP.x,.035,(driftEdge+padStart)/2);
+  gravel(15.15,6,2.52,.042,20.7);
   gravel(5.54,25.7,0,L.upperY+.08,12.1);
   const rnd=sequence(30811);
   const scars=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.MeshStandardMaterial({color:0x49483e,roughness:.97,transparent:true,opacity:.25,depthWrite:false}),700);
   const pose=new T.Object3D();let used=0;
   for(const longitudinal of [true,false]){
-    const start=longitudinal?L.passX:3,end=longitudinal?13:L.transferZ;
+    const start=longitudinal?TIP.haulWest+1:3,end=longitudinal?13:L.transferZ;
     for(let t=start;t<end;t+=.44)for(const side of [-1,1]){
       const pos=side*(longitudinal?1.12:.92)+Math.sin(t*.19)*.32;
       if(rnd()<.31)continue;
-      if(longitudinal&&Math.abs(t-throatX)<throatHalfX+.3)continue;
       pose.position.set(longitudinal?t:pos,.064,longitudinal?L.transferZ+pos:t);
       pose.rotation.set(-Math.PI/2,0,(longitudinal?0:Math.PI*.5)+side*.34);
       pose.scale.set(.21+rnd()*.09,.05+rnd()*.06,1);
@@ -89,28 +87,14 @@ export function addServices(parent:T.Group,rock:T.Texture){
     block(.54,.75,.22,-3.09,2.86,z,steel);
     block(.42,.15,.66,-2.88,1.04,z,curb);
   }
-  for(let x=L.passX+1;x<=-4;x+=5.8){
+  for(let x=TIP.haulWest+2;x<=-4;x+=5.8){
     block(.32,.73,.22,x,2.8,L.transferZ-3.55,steel);
     block(.6,.7,.13,x,1.1,L.transferZ-3.62,warning);
     block(.58,.18,.18,x,1.19,L.transferZ-3.54,rims);
   }
-  pipe([L.passX,3.1,L.transferZ-3.3],[-4.3,3.1,L.transferZ-3.3],.085,cable);
-  pipe([L.passX,3.42,L.transferZ-3.21],[-4.3,3.42,L.transferZ-3.21],.078,steel);
-  // The truck tips through the traffic-bearing grizzly. The rock shell and road
-  // have matching openings so the grate retains real depth in either camera.
-  const liner=mat(0x283037,.86,.37);
-  block(4.05,.15,4.46,throatX,-1.83,L.transferZ,liner);
-  for(const side of [-1,1]){
-    block(.13,1.85,4.63,throatX+side*2.03,-.91,L.transferZ,liner);
-    block(4.16,1.85,.13,throatX,-.91,L.transferZ+side*2.23,liner);
-    block(.17,.14,4.85,throatX+side*2.12,.007,L.transferZ,steel);
-    block(4.32,.14,.17,throatX,.007,L.transferZ+side*2.31,steel);
-    block(4.1,.22,.14,throatX,-.23,L.transferZ+side*1.17,rims);
-  }
-  for(let x=-1.9;x<=2;x+=.39)block(.105,.17,4.54,throatX+x,-.018,L.transferZ,steel);
-  // Deck plates span the opening under both 0.54 m tyres. The centre remains an open grizzly.
-  const wheelDeck=mat(0x737878,.58,.54);
-  for(const side of [-1,1])block(4.38,.142,.63,throatX,.003,L.transferZ+side*1.06,wheelDeck);
+  pipe([west+.7,3.1,L.transferZ-3.3],[-4.3,3.1,L.transferZ-3.3],.085,cable);
+  pipe([west+.7,3.42,L.transferZ-3.21],[-4.3,3.42,L.transferZ-3.21],.078,steel);
+  parent.add(createTipStation(road));
   function lamp(x:number,y:number,z:number,angle=0){
     const fixture=new T.Group();fixture.position.set(x,y,z);fixture.rotation.y=angle;parent.add(fixture);
     function part(w:number,h:number,d:number,px:number,py:number,pz:number,material:T.Material) {
@@ -133,13 +117,25 @@ export function addServices(parent:T.Group,rock:T.Texture){
     const softened=new T.Color(color).lerp(new T.Color(0xd2dde1),.50);
     const point=new T.PointLight(softened,intensity*.36,20,2);point.position.set(x,y-.38,z+.15);parent.add(point);
     // The diffuser is visible from the camera; a separate low-glare wash reaches the floor and plant.
-    if(i===0 || i===2 || i===4){
+    if(i===0 || i===2){
       const wash=new T.SpotLight(softened,i===0?50:104,17,.92,.83,2);
       wash.position.set(x,y-.25,z);
-      wash.target.position.set(i===4?throatX:i===2?.3:.1,.68,i===4?L.transferZ:i===2?23.6:5.0);
+      wash.target.position.set(i===2?.3:.1,.68,i===2?23.6:5.0);
       parent.add(wash,wash.target);
     }
   });
+  const sx=TIP.x-3.73,sy=4.75,sz=TIP.edgeZ+.7;
+  pipe([TIP.x-4.4,sy+.32,sz],[sx,sy,sz],.065,steel);
+  lamp(sx,sy,sz,Math.PI/2);
+  const tipLight=new T.SpotLight(0xffe0b3,134,18,1.00,.72,2);
+  tipLight.position.set(sx+.12,sy-.18,sz);tipLight.target.position.set(TIP.x,-.2,TIP.edgeZ+.45);
+  parent.add(tipLight,tipLight.target);
+  const localBounce=new T.PointLight(0xd1d9d8,61,15,2);
+  const approachLampZ=TIP.stopZ-2.4;
+  localBounce.position.set(TIP.x+3.62,4.35,approachLampZ);
+  lamp(TIP.x+3.62,4.64,approachLampZ,Math.PI/2);
+  pipe([TIP.x+3.62,4.68,approachLampZ],[TIP.x+4.66,4.97,approachLampZ],.055,steel);
+  parent.add(localBounce);
   const frost=new T.PointLight(0xadc8db,69,23,2);frost.position.set(1,3.4,21.5);parent.add(frost);
   function sign(text:string,sub:string,x:number,y:number,z:number,yaw:number,width:number){
     const m=new T.Mesh(new T.PlaneGeometry(width,width*.375),new T.MeshStandardMaterial({map:enamelSign(text,sub),roughness:.64,metalness:.24,side:T.DoubleSide}));
@@ -147,7 +143,7 @@ export function addServices(parent:T.Group,rock:T.Texture){
   }
   sign('S-01','出矿点',-2.87,2.05,5.3,Math.PI/2,1.8);
   sign('−240','运输中段',-11.2,2.3,L.transferZ-3.53,0,2.65);
-  sign('ORE PASS','溜井 · 至井底矿仓',throatX,2.16,L.transferZ-3.53,0,2.68);
+  sign('卸矿硐室','S-01   井口防坠',TIP.x-3.99,2.60,TIP.edgeZ-1.60,Math.PI/2,2.43);
   // The blast-rock toe is modelled separately in createContents. These smaller chips
   // collect on road shoulders and sit partially embedded in the dressed surface.
   const shoulderMaterial=new T.MeshStandardMaterial({map:rock,roughness:.96});
@@ -156,7 +152,7 @@ export function addServices(parent:T.Group,rock:T.Texture){
   for(let i=0;i<chips.count;i++){
     const cross=i<130,side=rnd()>.5?1:-1;
     const size=.028+rnd()**2*.15;
-    const xx=cross?side*(2.49+rnd()*.57):L.passX+rnd()*58;
+    const xx=cross?side*(2.49+rnd()*.57):west+.7+rnd()*(east-west-1.4);
     const zz=cross?2+rnd()*17:L.transferZ+side*(2.95+rnd()*.61);
     const radiusY=size*(.34+.27*rnd());
     pose.position.set(xx,.042+radiusY*.48,zz);pose.scale.set(size*(.9+.8*rnd()),radiusY,size*(.7+.55*rnd()));

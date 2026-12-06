@@ -28,17 +28,29 @@ const unloading = z.object({
   load: z.number().positive().max(mine.simulation.truckCapacity),
 }).strict();
 const stopeSchema=z.object({unload:unloading.nullable(),loader:loaderSchema,id:z.string(),stage:z.enum(stages),truck:carrierSchema(mine.simulation.truckCapacity),solid:z.number().min(0).max(600),broken:z.number().min(0).max(600),removed:z.number().min(0).max(600),contaminant:z.number().min(0).max(100),inspected:z.boolean(),cleared:z.boolean(),cure:z.number().min(0).max(100),job:jobSchema.nullable()}).strict();
-const stateSchema=z.object({version:z.literal(4),skip:carrierSchema(mine.simulation.skipCapacity),time:z.number().min(0).max(1e9),stopes:z.array(stopeSchema).length(mine.stopes.length),systems:z.object({fan:z.boolean(),pump:z.boolean(),hoist:z.boolean()}).strict(),water:z.number().min(0).max(100),bin:z.number().min(0).max(mine.simulation.binCapacity),surface:z.number().min(0).max(3600),logs:z.array(z.object({time:z.number().min(0),text:z.string().max(300)}).strict()).max(80)}).strict();
+const passSchema = z.object({
+  settled: z.number().min(0).max(mine.simulation.passCapacity),
+  transit: z.array(z.object({tonnes:z.number().positive().max(mine.simulation.passCapacity),arrivesAt:z.number().nonnegative()}).strict()),
+}).strict();
+const emptyPass = ():z.infer<typeof passSchema> => ({settled:0,transit:[]});
+const stateSchema=z.object({version:z.literal(5),pass:passSchema,skip:carrierSchema(mine.simulation.skipCapacity),time:z.number().min(0).max(1e9),stopes:z.array(stopeSchema).length(mine.stopes.length),systems:z.object({fan:z.boolean(),pump:z.boolean(),hoist:z.boolean()}).strict(),water:z.number().min(0).max(100),bin:z.number().min(0).max(mine.simulation.binCapacity),surface:z.number().min(0).max(3600),logs:z.array(z.object({time:z.number().min(0),text:z.string().max(300)}).strict()).max(80)}).strict();
 export type State=z.infer<typeof stateSchema>;
 export type Stope=State['stopes'][number];
 const cfg=mine.simulation;
+export function passInventory(s:State):number {
+  return s.pass.transit.reduce((total,batch)=>total+batch.tonnes,s.pass.settled);
+}
+function passSpace(s:State):number {
+  const reserved=s.stopes.reduce((total,st)=>total+(st.unload ? st.truck.cargo : 0),0);
+  return cfg.passCapacity - passInventory(s) - reserved;
+}
 export function deliveredToPass(st: Stope): number {
   return st.removed - st.loader.cargo - st.truck.cargo;
 }
 function haulProgress(st: Stope): number {
   return 100 * deliveredToPass(st) / (st.solid + st.broken + st.removed);
 }
-export function initialState():State { return {version:4,skip:parked(),time:0,stopes:mine.stopes.map(s=>({id:s.id,unload:null,loader:parkedLoader(),truck:parked(),stage:'planned',solid:s.reserve,broken:0,removed:0,contaminant:0,inspected:false,cleared:false,cure:0,job:null})),systems:{fan:true,pump:true,hoist:true},water:12,bin:0,surface:0,logs:[{time:0,text:'矿山系统就绪。选择 S-01，开始第一个生产循环。'}]}; }
+export function initialState():State { return {version:5,pass:emptyPass(),skip:parked(),time:0,stopes:mine.stopes.map(s=>({id:s.id,unload:null,loader:parkedLoader(),truck:parked(),stage:'planned',solid:s.reserve,broken:0,removed:0,contaminant:0,inspected:false,cleared:false,cure:0,job:null})),systems:{fan:true,pump:true,hoist:true},water:12,bin:0,surface:0,logs:[{time:0,text:'矿山系统就绪。选择 S-01，开始第一个生产循环。'}]}; }
 function log(s:State,text:string){s.logs=[{time:s.time,text},...s.logs].slice(0,80);}
 export function availableAction(s:Stope):Action|null {return ({planned:'prepare',prepared:'drill',drilled:'blast',ventilating:'inspect',ready:'muck',empty:'fill',review:'accept'} as Partial<Record<Stage,Action>>)[s.stage]??null;}
 export function blockReason(s:State,id:string,action:Action):string|null {
@@ -73,8 +85,8 @@ export function toggleSystem(state:State,key:keyof State['systems']):State {
 export function jobBlocked(s:State,st:Stope):string|null {
   if(!s.systems.fan)return '通风中断，工序暂停';
   if(s.water>=cfg.waterLimit)return '水位过高，工序暂停';
-  if(st.job?.kind==='muck' && !st.unload && st.truck.position===1 && st.truck.cargo>cfg.binCapacity-s.bin+1e-7)
-    return '井底矿仓可用容量不足以接收整车，等待提升';
+  if(st.job?.kind==='muck' && !st.unload && st.truck.position===1 && st.truck.cargo>passSpace(s)+1e-7)
+    return '溜井余量不足以接收整车，等待下口放矿';
   return null;
 }
 // position is the fraction of one leg, from the loading point (0) to discharge (1).
@@ -95,11 +107,37 @@ function advanceHoist(s: State, dt: number) {
   }
 }
 
+// Parcels travel below the collar before reaching the lower gate. A full bin
+// stops the gate, while gravel already in the pass keeps descending.
+function advanceOrePass(s:State,dt:number) {
+  const pass=s.pass;
+  let cursor=s.time-dt;
+  function dischargeUntil(end:number) {
+    const tonnes=Math.min(pass.settled, Math.max(0,cfg.binCapacity-s.bin),
+      Math.max(0,end-cursor)*cfg.passOutletRate);
+    pass.settled-=tonnes;
+    s.bin+=tonnes;
+    cursor=end;
+  }
+  while(pass.transit.length && pass.transit[0].arrivesAt<=s.time) {
+    const batch=pass.transit.shift()!;
+    dischargeUntil(batch.arrivesAt);
+    pass.settled+=batch.tonnes;
+  }
+  dischargeUntil(s.time);
+}
+
 export function truckDischargeLabel(st: Stope): string {
   if (st.unload) return {raise:'停车举厢',pour:'向溜井卸矿',lower:'停车落厢'}[st.unload.phase];
   if (st.truck.position===1 && st.truck.cargo>0) return '溜井口待卸';
-  if (st.truck.position>0) return st.truck.cargo>0?'前往溜井':st.job?'空车返回':'停靠溜井';
+  if (st.truck.position>0) return st.truck.cargo>0?'前往溜井':st.job || lastTruckReturning(st)?'空车返回':'空车暂停';
   return st.truck.cargo>=cfg.truckCapacity?'满载待发':'装车处';
+}
+
+/** The empty vehicle clears the tip even when the stope has already started backfill. */
+export function lastTruckReturning(st:Stope):boolean {
+  return st.truck.position>0 && st.truck.cargo===0 && !st.unload &&
+    (st.stage==='empty' || st.stage==='curing' || st.stage==='review' || st.stage==='complete');
 }
 
 /** Within-phase preview for the renderer. The ledger and phase transitions belong to tick(). */
@@ -114,9 +152,10 @@ function advanceDischarge(s: State, st: Stope, dt: number) {
   unload.progress = Math.min(1,unload.progress + dt/cfg.truckUnloadSeconds[unload.phase]);
   if (unload.progress>1-1e-9) unload.progress=1;
   if (unload.phase==='pour') {
-    // The truck retains ownership of ore in free fall until it crosses the grate.
+    // Receipt is at the grizzly face; short rolling on its bars belongs to the pass.
     const remaining = unload.load*(1-throughGrateFraction(unload.progress));
-    s.bin += st.truck.cargo - remaining;
+    const crossed=st.truck.cargo - remaining;
+    if (crossed>0) s.pass.transit.push({tonnes:crossed,arrivesAt:s.time+cfg.passTransitSeconds});
     st.truck.cargo = remaining;
   }
   if (unload.progress < 1) return;
@@ -148,7 +187,7 @@ function advanceTruck(s: State, st: Stope, dt: number) {
   truck.position=Math.min(1,truck.position+dt/cfg.truckLeg);
   if (truck.position>1-1e-8) truck.position=1;
   // Only a stationary truck with sufficient receiving capacity may raise its body.
-  if (truck.position===1 && truck.cargo<=cfg.binCapacity-s.bin+1e-7) {
+  if (truck.position===1 && truck.cargo<=passSpace(s)+1e-7) {
     st.unload={phase:'raise',progress:0,load:truck.cargo};
   }
 }
@@ -205,10 +244,14 @@ export function tick(state:State,dt:number):State {
   while(remaining>1e-8){const d=Math.min(remaining,0.25);remaining-=d;s.time+=d;
     s.water=Math.max(0,Math.min(100,s.water+(cfg.waterInflow-(s.systems.pump?cfg.pumpRate:0))*d));
     advanceHoist(s, d);
+    advanceOrePass(s, d);
     for(const st of s.stopes){
       if(s.systems.fan)st.contaminant=Math.max(0,st.contaminant*Math.exp(-cfg.contaminantDecay*d));
       if(st.stage==='curing'){st.cure=Math.min(100,st.cure+100/cfg.cureDuration*d);if(st.cure>=100){st.stage='review';log(s,`${st.id} · 养护演示结束，等待充填体验收。`);}}
-      if(!st.job||jobBlocked(s,st))continue;
+      const returning=lastTruckReturning(st);
+      if((!st.job&&!returning)||jobBlocked(s,st))continue;
+      if(returning) advanceTruck(s,st,d);
+      if(!st.job)continue;
       if(st.job.kind==='muck'){
         advanceHaulage(s, st, d);
         continue;
@@ -222,25 +265,37 @@ export function tick(state:State,dt:number):State {
 export function parseSave(input:unknown):State {
   const v3Stope = stopeSchema.omit({unload:true});
   const previousStope = v3Stope.omit({loader:true});
-  const legacyBase = stateSchema.omit({version:true,stopes:true});
+  const legacyBase = stateSchema.omit({version:true,stopes:true,pass:true});
   const v1 = legacyBase.omit({skip:true}).extend({version:z.literal(1),
     stopes:z.array(previousStope.omit({truck:true})).length(mine.stopes.length)});
   const v2 = legacyBase.extend({version:z.literal(2),stopes:z.array(previousStope).length(mine.stopes.length)});
   const v3 = legacyBase.extend({version:z.literal(3),stopes:z.array(v3Stope).length(mine.stopes.length)});
+  const v4 = legacyBase.extend({version:z.literal(4),stopes:stateSchema.shape.stopes});
   let candidate = input;
   const version = z.object({version:z.number()}).parse(input).version;
   if (version === 1) {
     const old = v1.parse(input);
-    candidate = {...old,version:4,skip:parked(),stopes:old.stopes.map(st=>({...st,truck:parked(),loader:parkedLoader(),unload:null}))};
+    candidate = {...old,version:5,pass:emptyPass(),skip:parked(),stopes:old.stopes.map(st=>({...st,truck:parked(),loader:parkedLoader(),unload:null}))};
   } else if (version === 2) {
     const old = v2.parse(input);
-    candidate = {...old,version:4,stopes:old.stopes.map(st=>({...st,loader:parkedLoader(),unload:null}))};
+    candidate = {...old,version:5,pass:emptyPass(),stopes:old.stopes.map(st=>({...st,loader:parkedLoader(),unload:null}))};
   } else if (version === 3) {
     const old = v3.parse(input);
-    candidate = {...old,version:4,stopes:old.stopes.map(st=>({...st,unload:null}))};
+    candidate = {...old,version:5,pass:emptyPass(),stopes:old.stopes.map(st=>({...st,unload:null}))};
+  } else if(version===4) {
+    const old=v4.parse(input);
+    if(old.stopes.some(st=>st.unload && old.bin+st.truck.cargo>cfg.binCapacity+.001)) throw Error('旧存档接收容量不一致');
+    candidate={...old,version:5,pass:emptyPass()};
   }
   const s = stateSchema.parse(candidate);
   const close=(a:number,b:number)=>Math.abs(a-b)<0.001;
+  let previousArrival=s.time;
+  for(const batch of s.pass.transit) {
+    if(batch.arrivesAt<=s.time || batch.arrivesAt<previousArrival ||
+      batch.arrivesAt>s.time+cfg.passTransitSeconds+1e-7) throw Error('溜井运行时间不一致');
+    previousArrival=batch.arrivesAt;
+  }
+  if(passSpace(s)<-.001) throw Error('溜井内矿量和卸矿预留超过容量');
   for(let i=0;i<s.stopes.length;i++){
     const st=s.stopes[i],meta=mine.stopes[i];
     if(st.id!==meta.id||!close(st.solid+st.broken+st.removed,meta.reserve))throw Error('采场编号或矿石守恒校验失败');
@@ -249,7 +304,7 @@ export function parseSave(input:unknown):State {
     if (unload) {
       const expected=unload.phase==='lower'?0:unload.load*(1-(unload.phase==='pour'?throughGrateFraction(unload.progress):0));
       if (st.truck.position!==1 || !['ready','ventilating'].includes(st.stage) ||
-          !close(expected,st.truck.cargo) || s.bin+st.truck.cargo>cfg.binCapacity+.001 ||
+          !close(expected,st.truck.cargo) ||
           unload.load>st.removed+.001) throw Error('卸矿阶段、车辆位置或接收容量不一致');
     }
     const loader = st.loader;
@@ -267,6 +322,12 @@ export function parseSave(input:unknown):State {
     if(st.stage==='ready'&&(!st.inspected||!s.systems.fan))throw Error('缺少有效检查');
     if(['review','complete'].includes(st.stage)&&!close(st.cure,100))throw Error('养护状态不完整');
   }
-  if(!close(s.stopes.reduce((n,x)=>n+x.removed,0),s.bin+s.surface+s.skip.cargo+s.stopes.reduce((n,st)=>n+st.truck.cargo+st.loader.cargo,0)))throw Error('运输矿量守恒校验失败');
+  if(!close(s.stopes.reduce((n,x)=>n+x.removed,0),passInventory(s)+s.bin+s.surface+s.skip.cargo+s.stopes.reduce((n,st)=>n+st.truck.cargo+st.loader.cargo,0)))throw Error('运输矿量守恒校验失败');
+  // Older versions left every finished truck at the tip, even after curing or
+  // acceptance. Park those historical empty trucks; the most recent unloading
+  // at a stope still awaiting fill can continue its actual return in v5.
+  if(version<5) for(const st of s.stopes){
+    if(st.stage!=='empty' && lastTruckReturning(st)) st.truck.position=0;
+  }
   return s;
 }

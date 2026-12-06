@@ -53,7 +53,7 @@
 .handoff-strip b {font-size:19px;color:#e3eee5;font-weight:600}
 .checkpoint {display:inline-flex;align-items:center;font-size:12px;color:#c9dbd2;gap:5px}
 .checkpoint input {accent-color:var(--accent)}
-.haul-ledger {grid-template-columns:repeat(5,minmax(0,1fr))}
+.haul-ledger {grid-template-columns:repeat(3,minmax(0,1fr))}
 .viewport-panel.expanded-viewport {position:fixed;inset:8px;z-index:18;overflow:auto;background:var(--panel);box-shadow:0 0 0 15px #09131bec;margin:0}
 .expanded-viewport .exhibit-frame {height:calc(100dvh - 340px);min-height:270px}
 .expanded-viewport .viewport-top {padding:7px 14px}

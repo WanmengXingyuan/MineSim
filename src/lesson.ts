@@ -37,10 +37,11 @@ export function advanceLessonClock(state: State, seconds: number): State {
 
 export function nextUnloading(state: State, stopAtFirstTruck: boolean): State {
   const current = state.stopes[0];
+  if (stopAtFirstTruck && firstTruckLoaded(state)) return state;
   if (current.stage !== 'ready' || (current.job ? jobBlocked(state,current) : blockReason(state,current.id,'muck'))) return state;
   let next = current.job ? state : act(state,current.id,'muck');
-  const cycles = mine.simulation.loaderSeconds;
-  const limit = cycles.scoop + cycles.carry + cycles.tip + cycles.return + 2 * mine.simulation.truckLeg + dumpSeconds() + 2;
+  const cfg=mine.simulation;
+  const limit=loaderCycleSeconds() + 2*cfg.truckLeg + dumpSeconds() + 2;
   for (let t=0; t<limit; t+=.25) {
     next=tick(next,.25);
     const st=next.stopes[0];
@@ -48,6 +49,10 @@ export function nextUnloading(state: State, stopAtFirstTruck: boolean): State {
     if (st.loader.phase==='tip' && st.loader.progress===0) break;
   }
   return next;
+}
+
+function loaderCycleSeconds() {
+  return Object.values(mine.simulation.loaderSeconds).reduce((a,b)=>a+b,0);
 }
 
 function dumpSeconds() {
@@ -62,9 +67,8 @@ export function nextTruckUnloading(state: State): State {
       (initial.job ? jobBlocked(state,initial) : blockReason(state,initial.id,'muck'))) return state;
   let next = initial.job ? state : act(state,initial.id,'muck');
   const cfg = mine.simulation;
-  const cycleSeconds = Object.values(cfg.loaderSeconds).reduce((a,b)=>a+b,0);
   const buckets = Math.ceil(cfg.truckCapacity/cfg.loaderCapacity);
-  const limit = (buckets+1)*cycleSeconds + cfg.truckLeg*2 + 2;
+  const limit = (buckets+1)*loaderCycleSeconds() + cfg.truckLeg*2 + 2;
   for (let seconds=0; seconds<limit; seconds+=.25) {
     next = tick(next,.25);
     const st = next.stopes[0];

@@ -1,5 +1,5 @@
 import * as T from 'three';
-import { S01_LAYOUT as L } from './s01Layout';
+import { S01_LAYOUT as L, TIP } from './s01Layout';
 import { fracturedStoneTexture, rockSurface } from './s01Materials';
 
 const clamp = T.MathUtils.clamp;
@@ -34,25 +34,43 @@ function arch(lateral:number,y:number,width:number,height:number) {
   const roof=(Math.hypot(lateral/r,Math.max(0,y-spring)/crown)-1)*Math.min(r,crown);
   return Math.max(roof,-y);
 }
+function tippingExcavation(x:number,y:number,z:number) {
+  const dx=x-TIP.x,turnZ=L.transferZ+TIP.radius;
+  const centre=dx<0?TIP.turnX:TIP.x+TIP.radius;
+  const radius=Math.hypot(x-centre,z-turnZ);
+  const turn=Math.max(arch(radius-TIP.radius,y,9.0,6.8),Math.abs(dx)-TIP.radius-1,z-turnZ-1);
+  const branch=Math.max(arch(dx,y,9.1,7.85),turnZ-1.4-z,z-TIP.farZ-1.85);
+  const recess=Math.max(arch(z-(TIP.edgeZ+.8),y,9.2,6.55),-dx,dx-7.25);
+  // Excavation extends behind the abrasion liner. Below the collecting pocket
+  // the orepass keeps its own cross section down through the specimen base.
+  const passZ=(TIP.edgeZ+TIP.farZ)/2;
+  const taper=clamp((-y-1)/3.4,0,1);
+  const rockX=mix(TIP.halfWidth+.60,1.42,taper);
+  const rockZ=mix((TIP.farZ-TIP.edgeZ)/2+.58,1.18,taper);
+  const pass=Math.max(Math.abs(dx)-rockX,Math.abs(z-passZ)-rockZ,y-1.25);
+  return Math.min(turn,branch,recess,pass);
+}
 function cavity(x:number,y:number,z:number){
   const body=sectionAt(y);
   const chamber=Math.max((Math.hypot(x/body.rx,(z-body.z)/body.rz)-1)*body.rz,-y,y-30.6);
   const heading=Math.max(arch(x,y,L.crosscutWidth,L.crosscutHeight),L.drawZ-.8-z,z-L.transferZ);
-  const haul=Math.max(arch(z-L.transferZ,y,L.haulWidth,L.haulHeight),L.passX-4.8-x,x-15);
+  const haul=Math.max(arch(z-L.transferZ,y,L.haulWidth,L.haulHeight),TIP.haulWest-x,x-15);
   const upper=Math.max(arch(x,y-L.upperY,5.8,4.9),L.upperOreZ-5-z,z-L.transferZ-1);
   const upperStrike=Math.max(arch(z-L.transferZ,y-L.upperY,5.9,5),-13-x,x-11);
   // A flared junction provides the physical swept space for articulated equipment.
-  const bay=Math.max(arch((z-21.6)*.95,y,11.7,6.3),-1.8-x,x-10.5);
-  const passMouth=Math.max(Math.abs(x-(L.passX+L.grateOffsetX))-2.15,Math.abs(z-L.transferZ)-2.35,-2.16-y,y-.62);
-  return Math.min(chamber,heading,haul,upper,upperStrike,bay,passMouth);
+  const bay=Math.max(arch((z-21.6)*.95,y,11.7,6.3),-5.2-x,x-10.5);
+  const station=x<-17&&z>18?tippingExcavation(x,y,z):Infinity;
+  return Math.min(chamber,heading,haul,upper,upperStrike,bay,station);
 }
 function density(x:number,y:number,z:number,cut:boolean){
   const rough=(noise(x*.8,y*.8,z*.8)-.5)*.44+(noise(x*.24,y*.26,z*.21)-.5)*.72;
   const relief=1.25*Math.sin(z*.32+x*.13)+.63*Math.sin(x*.84+z*.49);
   // The long haul drift is exposed as a smaller specimen wing, attached to the main block.
   const tower=Math.max(-13-x,x-12,(-8.8)-z,z-(L.transferZ+4.8),-3.3-y,y-(33.7+relief));
-  const wing=Math.max((L.passX-5.4)-x,x-15.5,(L.transferZ-5.3)-z,z-(L.transferZ+5.2),-3.3-y,y-(8.4+.38*relief));
-  const outer=Math.min(tower,wing);
+  const wing=Math.max(TIP.haulWest-1.7-x,x-15.5,(L.transferZ-5.3)-z,z-(L.transferZ+5.2),-3.3-y,y-(8.4+.38*relief));
+  const tipRock=Math.max(TIP.turnX-2-x,x-TIP.x-10.2,L.transferZ-z,z-TIP.farZ-2.8,-3.3-y,y-8.7);
+  const shaftRock=Math.max(Math.abs(x-TIP.x)-3.6,TIP.edgeZ-1.1-z,z-TIP.farZ-1.1,-12.2-y,y);
+  const outer=Math.min(tower,wing,tipRock,shaftRock);
   const open=cavity(x,y,z);
   const preserveFloor=clamp(y/1.1,0,1);
   const gallery=-open+rough*preserveFloor;
@@ -77,8 +95,8 @@ function rockColor(x:number,y:number,z:number) {
   return c.multiplyScalar(.83+.30*grain);
 }
 function buildRockGeometry(cut:boolean) {
-  const step=.88,nx=77,ny=48,nz=49;
-  const origin=new T.Vector3(L.passX-7.2,-4.72,-10.55);
+  const step=.88,nx=77,ny=60,nz=67;
+  const origin=new T.Vector3(-51.2,-15.28,-10.55);
   const vals=new Float32Array(nx*ny*nz);
   const id=(x:number,y:number,z:number)=>x+nx*(y+ny*z);
   for(let z=0;z<nz;z++)for(let y=0;y<ny;y++)for(let x=0;x<nx;x++)
@@ -98,12 +116,14 @@ function buildRockGeometry(cut:boolean) {
     const ax=a%nx,ay=Math.floor(a/nx)%ny,az=Math.floor(a/(nx*ny));
     const bx=b%nx,by=Math.floor(b/nx)%ny,bz=Math.floor(b/(nx*ny));
     const px=origin.x+step*mix(ax,bx,f),py=origin.y+step*mix(ay,by,f),pz=origin.z+step*mix(az,bz,f);
-    function derivative(i:number,offset:number) {
-      // The sampled terrain is bounded away from the outer grid.
+    function derivative(i:number,offset:number,last:number) {
+      const coord=Math.floor(i/offset)%(last+1);
+      if(coord===0)return 2*(vals[i+offset]-vals[i]);
+      if(coord===last)return 2*(vals[i]-vals[i-offset]);
       return vals[i+offset]-vals[i-offset];
     }
-    point.set(mix(derivative(a,1),derivative(b,1),f),mix(derivative(a,nx),derivative(b,nx),f),
-      mix(derivative(a,nx*ny),derivative(b,nx*ny),f)).normalize();
+    point.set(mix(derivative(a,1,nx-1),derivative(b,1,nx-1),f),mix(derivative(a,nx,ny-1),derivative(b,nx,ny-1),f),
+      mix(derivative(a,nx*ny,nz-1),derivative(b,nx*ny,nz-1),f)).normalize();
     const tint=rockColor(px,py,pz);
     const index=positions.length/3;
     positions.push(px,py,pz);normals.push(point.x,point.y,point.z);colors.push(tint.r,tint.g,tint.b);
@@ -155,7 +175,7 @@ function gallerySections(rock:T.BufferGeometry) {
     a.fromBufferAttribute(pos,ia);b.fromBufferAttribute(pos,ib);c.fromBufferAttribute(pos,ic);
     const x=(a.x+b.x+c.x)/3,y=(a.y+b.y+c.y)/3,z=(a.z+b.z+c.z)/3;
     const haulSection=x < -26?0:x < -7?1:2;
-    const sector=haulSection*4+Number(y>10)*2+Number(z>=12);
+    const sector=haulSection*8+Number(y>10)*4+(z>30?2:Number(z>=12));
     let bin=bins.get(sector);
     if(!bin){bin={indices:[],bounds:new T.Box3()};bins.set(sector,bin);}
     bin.indices.push(ia,ib,ic);

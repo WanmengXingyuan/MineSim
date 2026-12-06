@@ -1,12 +1,14 @@
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
-import { stageLabels, type State } from './engine';
-import { S01_LAYOUT as g } from './s01Layout';
+import { mine, passInventory, stageLabels, type State } from './engine';
+import { S01_LAYOUT as g, TIP } from './s01Layout';
 import { LOADER_ROUTE, loaderPose } from './s01Route';
+import { truckRoutePose } from './s01TruckRoute';
+import { truckBedAngle } from './truckDumpMotion';
 import './atlas.css';
 
 type Stope = State['stopes'][number];
-type Plate = 'plan' | 'section';
+type Plate = 'plan' | 'section' | 'tip';
 const tone = { lhd: '#71dfc8', truck: '#f3bc79', ink: '#c8dadd', stone: '#41616b' };
 
 function Stamp({x,y,text,side='start'}:{x:number;y:number;text:string;side?:'start'|'end'|'middle'}) {
@@ -48,24 +50,29 @@ function Arrow({x,y,rotation,color}:{x:number;y:number;rotation:number;color:str
 }
 
 function PlanDrawing({st}:{st:Stope}) {
-  const scale=6, xp=(x:number)=>382+x*scale, zp=(z:number)=>88+(z-g.drawZ)*scale;
-  const x=xp(0), y=zp(g.drawZ), z=zp(g.transferZ), pass=xp(g.passX);
+  const scale=5.2, xp=(x:number)=>355+x*scale, zp=(z:number)=>61+(z-g.drawZ)*scale;
+  const x=xp(0), y=zp(g.drawZ), z=zp(g.transferZ), pass=xp(TIP.x);
   const halfCross=g.crosscutWidth/2, nearRail=g.transferZ-g.haulWidth/2, farRail=g.transferZ+g.haulWidth/2;
   // The 3D union of main drift, crosscut, and flared bay has one external floor outline.
   const bayLip=21.6-11.7/(2*.95);
   const floorOutline=[
     [-halfCross,g.drawZ-.8],[halfCross,g.drawZ-.8],[halfCross,bayLip],[10.5,bayLip],
-    [10.5,nearRail],[15,nearRail],[15,farRail],[g.passX-4.8,farRail],
-    [g.passX-4.8,nearRail],[-halfCross,nearRail],
+    [10.5,nearRail],[15,nearRail],[15,farRail],[TIP.x+9,farRail],[TIP.x+4.7,34],
+    [TIP.x+4.7,TIP.farZ+1],[TIP.x-4.7,TIP.farZ+1],[TIP.x-4.7,34],[TIP.x-9,farRail],
+    [TIP.haulWest,farRail],[TIP.haulWest,nearRail],[-halfCross,nearRail],
   ].map(([xx,zz])=>`${xp(xx)},${zp(zz)}`).join(' ');
   const {faceZ, turnStartZ: turnStart, turnRadiusX: turnRadius, tipX, truckLoadX} = LOADER_ROUTE;
-  const parkedTruck=xp(truckLoadX), handover=xp(truckLoadX+1.3);
+  const handover=xp(truckLoadX+1.3);
   const carryRoute=`M ${x} ${zp(faceZ)} V ${zp(turnStart)} A ${turnRadius*scale} ${(g.transferZ-turnStart)*scale} 0 0 0 ${xp(turnRadius)} ${z} H ${xp(tipX)}`;
   const active=st.stage==='ready'||st.loader.cargo>0||st.truck.cargo>0||(st.stage==='ventilating'&&st.removed>0);
   const loader=loaderPose(st.loader.phase, st.loader.progress);
   // SVG +Y points toward exhibit +Z. The marker's nose initially points up the sheet.
   const markerAngle = 90 - loader.heading * 180 / Math.PI;
-  const truckX=parkedTruck+(pass-parkedTruck)*st.truck.position, grate=xp(g.passX+g.grateOffsetX);
+  const truck=truckRoutePose(st.truck.position,!st.truck.cargo&&!st.unload);
+  const fullRoute=Array.from({length:120},(_,i)=>{
+    const p=truckRoutePose(i/119);
+    return xp(p.x).toFixed(2)+','+zp(p.z).toFixed(2);
+  }).join(' ');
   return <Paper title="出矿中段运输平面" summary="俯视，正X向右，正Z向下。铲运机从出矿点沿穿脉巷向下盘交接处行驶。运输车沿走向向负X侧的溜井口运矿。">
     {id=><>
       <Stamp x={19} y={24} text="俯视   +X 向右 · +Z 向下"/>
@@ -74,19 +81,23 @@ function PlanDrawing({st}:{st:Stope}) {
       <path d={`M ${x} ${y-39} V ${z+45}`} fill="none" stroke="#c1cfd0" strokeDasharray="10 4 2 4" opacity=".6"/>
       {[y-39,z+45].map((yy,i)=><g key={i}><path d={`M ${x-21} ${yy} h17 m-5 -4 5 4 -5 4`} stroke="#d9e2e0" fill="none"/><text x={x-24} y={yy+4} textAnchor="end" className="s01a-small">A{i===1?'′':''}</text></g>)}
       <path d={carryRoute} stroke={tone.lhd} strokeDasharray="6 5" fill="none" strokeWidth="2"/>
-      <path d={`M${parkedTruck} ${z} H${pass}`} stroke={tone.truck} strokeDasharray="7 5" fill="none" strokeWidth="2"/>
+      <polyline points={fullRoute} stroke={tone.truck} strokeDasharray="7 5" fill="none" strokeWidth="2"/>
       <Arrow x={x} y={(z+y)/2} rotation={90} color={tone.lhd}/><Arrow x={(x+pass)/2} y={z} rotation={180} color={tone.truck}/>
       <Station x={x} y={y}/><Station x={handover} y={z}/>
-      <circle cx={grate} cy={z} r="12" fill="#142229" stroke="#c4aba0" strokeWidth="2"/><path d={`M ${grate-6} ${z-5} l6 9 6-9`} fill="none" stroke="#dbc5a9" strokeWidth="2"/>
+      <rect x={xp(TIP.x-TIP.halfWidth)} y={zp(TIP.edgeZ)} width={2*scale*TIP.halfWidth} height={scale*(TIP.farZ-TIP.edgeZ)} fill="#09181e" stroke="#c4aba0"/>
+      {Array.from({length:9},(_,i)=><line key={i} x1={xp(TIP.x+TIP.firstBarX+i*TIP.barPitch)} x2={xp(TIP.x+TIP.firstBarX+i*TIP.barPitch)} y1={zp(TIP.edgeZ)} y2={zp(TIP.farZ)} stroke="#9eacaa" strokeWidth=".9"/>)}
       {active&&<>
         <g transform={`translate(${xp(loader.x)} ${zp(loader.z)}) rotate(${markerAngle})`}>
           <rect x="-4" y="-7" width="8" height="15" rx="2" fill={tone.lhd} stroke="#102a27" strokeWidth="1.5"/>
         </g>
-        <rect x={truckX-9} y={z-4} width="18" height="8" rx="2" fill={tone.truck} stroke="#3e342b" strokeWidth="1.4"/>
+        <g transform={`translate(${xp(truck.x)} ${zp(truck.z)}) rotate(${-truck.heading*180/Math.PI})`}>
+          <rect x="-13" y="-5" width="28" height="10" rx="2" fill={tone.truck} stroke="#3e342b" strokeWidth="1.4"/><path d="M8 -4v8" stroke="#5e492d" strokeWidth="2"/>
+        </g>
       </>}
       <Note x={x+31} y={y-13} title="出矿点" leader={`M ${x+3} ${y-2} l14 -15 h8`}/>
       <Note x={x-57} y={(z+y)/2-5} anchor="end" title="穿脉出矿巷" leader={`M ${x-21} ${(z+y)/2+2} h-28`}/>
-      <Note x={grate+11} y={z+66} title="溜井口" leader={`M ${grate} ${z+14} v34 l7 9`}/>
+      <Note x={pass-28} y={zp(TIP.edgeZ)-18} anchor="end" title="卸矿支巷" leader={`M ${pass-6} ${zp(35)} h-16`}/>
+      <Note x={pass+35} y={zp(TIP.farZ)+4} title="溜井格筛" leader={`M ${pass+9} ${zp(41)} l12 8 h10`}/>
       <Note x={xp(11)} y={zp(11)} title="装车硐室" leader={`M ${xp(8)} ${zp(bayLip)} l9 -20 h6`}/>
       <Note x={x+31} y={z+54} title="装车交接处" leader={`M ${handover+4} ${z+6} l32 25 h14 v15`}/>
       <text x={(x+pass)/2} y={z-32} textAnchor="middle" className="s01a-note">下盘运输巷</text>
@@ -137,20 +148,64 @@ function SectionDrawing({st}:{st:Stope}) {
   </Paper>;
 }
 
+function TipSection({state,st}:{state:State;st:Stope}) {
+  const u=st.unload, parked=st.truck.position===1;
+  const angle=u?truckBedAngle(u.phase,u.progress)*180/Math.PI:0;
+  const flowing=u?.phase==='pour' && u.progress>.15 && u.progress<.85;
+  const format=(n:number)=>n.toLocaleString('zh-CN',{maximumFractionDigits:2});
+  return <Paper title="卸矿站纵剖面" summary="侧看卸矿支巷。车轮在井沿前的实体地坪上，矿石进入格筛和井筒，再从下口放至矿仓。下部巷道按示意缩短。">
+    {()=><>
+      <Stamp x={17} y={25} text="纵剖 · 井筒缩短绘示"/>
+      <path d="M20 135H239V153L265 187V238L258 253H242V292H20Z M328 135H540V292H472V230H410V215H301V187L328 153Z" fill="#344851" stroke="#71878c" strokeWidth="2"/>
+      <path d="M20 135H239" stroke="#ccb791" strokeWidth="4"/>
+      <path d="M232 135v-9h-4l-4 9Z" fill="#dfb15d"/>
+      <path d="M240 147h87" stroke="#c7d4d0" strokeWidth="4" strokeDasharray="5 4"/>
+      <path d="M241 151l24 37v51m61-88-25 37v27" fill="none" stroke="#aababc" strokeWidth="3"/>
+      <path d="M258 219l47-7m-47 13 47-7" stroke="#91a4a2" strokeWidth="1.6"/>
+      <path d="M265 239l45 18 69 4 22 18m-99-64 21 21 67 5 28 20" fill="none" stroke="#8da9af" strokeWidth="3"/>
+      {state.pass.transit.map((batch,i)=>{
+        const t=Math.max(0,Math.min(1,1-(batch.arrivesAt-state.time)/mine.simulation.passTransitSeconds));
+        return <circle key={batch.arrivesAt} cx={280+7*Math.sin(batch.arrivesAt*3)} cy={151+82*t} r={2+Math.min(2,batch.tonnes*.6)} fill={i%2?'#bc9672':'#dcc197'}/>;
+      })}
+      {state.pass.settled>.001&&<path d={`M266 238V${235-34*state.pass.settled/mine.simulation.passCapacity}l20-4 13 3v12l-26 10Z`} fill="#ad8c67"/>}
+      <path d="M386 257v29l23 14h27l28-16v-27" fill="#25383d" stroke="#aebfc1" strokeWidth="2"/>
+      {state.bin>0&&<path d={`M389 281l26 -${4+state.bin/180*15} 44 5v15l-24 11h-25Z`} fill="#ac8759"/>}
+      {parked&&<g>
+        <path d="M128 116l5-19h17l6 14h63l8 9h-98Z" fill="#c99749" stroke="#edc57f" strokeWidth="1.8"/>
+        <path d="M135 99h12l4 9h-17Z" fill="#34535a"/>
+        {[144,209].map(x=><g key={x}><circle cx={x} cy="125" r="10" fill="#16242a" stroke="#9aa6a1" strokeWidth="2"/><circle cx={x} cy="125" r="4" fill="#8c7c62"/></g>)}
+        <g transform={`rotate(${angle} 228 110)`}><path d="M156 85l10 23h61l5-6-4 12h-65l-13-29Z" fill="#e0aa56" stroke="#ffe1a5" strokeWidth="2"/></g>
+      </g>}
+      {flowing&&<path d="M230 104q12 7 22 38" fill="none" stroke="#d4a370" strokeWidth="3" strokeDasharray="3 3"/>}
+      <Note x={50} y={157} title="实体地坪" leader="M112 147l10-10"/>
+      <Note x={150} y={184} title="车挡" leader="M190 176l38-33 1-16"/>
+      <Note x={351} y={103} title="受矿格筛" leader="M344 105l-31 31-13 10"/>
+      <Note x={337} y={183} title="溜井井筒" leader="M332 179l-16 5-13 12"/>
+      <Note x={145} y={263} title="下口放矿" leader="M221 259l36-9 12-9"/>
+      <Note x={435} y={219} title="井底矿仓" leader="M451 224l-8 17-10 20"/>
+      <Stamp x={20} y={322} text={`溜井存矿 ${format(passInventory(state))} t`}/>
+      <Stamp x={525} y={322} side="end" text={`井底矿仓 ${format(state.bin)} t`}/>
+    </>}
+  </Paper>;
+}
+
 export default function S01Atlas({state}:{state:State}) {
   const [plate,setPlate]=useState<Plate>('plan');
   const st=state.stopes.find(item=>item.id==='S-01');
   if(!st)return null;
-  const titles:Record<Plate,string>={plan:'运输平面',section:'采场剖面'};
+  const titles:Record<Plate,string>={plan:'运输平面',section:'采场剖面',tip:'卸矿站剖面'};
   return <section className="s01a" aria-label="S-01 平剖对照图">
     <div className="s01a-heading"><div><h3>采场平剖图</h3><p>S-01 · −240 m 中段</p></div><span>{stageLabels[st.stage]}</span></div>
     <div className="s01a-tabs" role="group" aria-label="选择图纸">
-      {(['plan','section'] as const).map(view=><button type="button" key={view} aria-pressed={view===plate} onClick={()=>setPlate(view)}>{titles[view]}</button>)}
+      {(['plan','section','tip'] as const).map(view=><button type="button" key={view} aria-pressed={view===plate} onClick={()=>setPlate(view)}>{titles[view]}</button>)}
     </div>
     <div className="s01a-pair" data-plate={plate}>
-      <figure className="s01a-plan"><figcaption>下部运输平面</figcaption><PlanDrawing st={st}/></figure>
-      <figure className="s01a-section"><figcaption>A—A′ 采场剖面</figcaption><SectionDrawing st={st}/></figure>
+      {plate!=='tip'&&<>
+        <figure className="s01a-plan"><figcaption>下部运输平面</figcaption><PlanDrawing st={st}/></figure>
+        <figure className="s01a-section"><figcaption>A—A′ 采场剖面</figcaption><SectionDrawing st={st}/></figure>
+      </>}
+      {plate==='tip'&&<figure><figcaption>支巷尽头 · 受矿和放矿</figcaption><TipSection state={state} st={st}/></figure>}
     </div>
-    <p className="s01a-foot">A—A′ 穿过出矿点和下盘运输巷，箭头指向 +X。矿车停在交叉口的溜井一侧，给铲运机留出回转空间。</p>
+    <p className="s01a-foot">{plate==='tip'?'车尾朝向井口卸料。格筛限制入井块度，矿石经井筒暂存，再由下口放至井底矿仓。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
   </section>;
 }

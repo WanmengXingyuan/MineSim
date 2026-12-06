@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { jobBlocked, mine, stageLabels, tick, truckDischargeLabel } from './engine';
+import { jobBlocked, lastTruckReturning, mine, stageLabels, tick, truckDischargeLabel } from './engine';
 import type { State, Stope } from './engine';
 import { TO_GRATE, parcelRelease, sillFraction, truckBedAngle } from './truckDumpMotion';
+import { truckRoutePose } from './s01TruckRoute';
+import { S01_LAYOUT, TIP } from './s01Layout';
+import { LOADER_ROUTE } from './s01Route';
 
 type Props={state:State;selected:string;onSelect:(id:string)=>void;view:'overview'|'focus';air:boolean;rock:boolean;reset:number;running?:boolean;speed?:number};
 const palette={ore:0xdba65c,excavated:0x234e60,fill:0x68b7ac,selected:0x9cf8d9};
@@ -127,19 +130,24 @@ export default function MineView(props:Props){
     const grid=new THREE.GridHelper(520,26,0x31515c,0x203641);grid.position.y=-378;scene.add(grid);
     // Main shaft, return airway, haulage levels and access crosscuts.
     box(9,375,10,-164,-184,34,0x80a8ba);box(6,375,7,170,-184,-22,0x568f97);
-    const passX=-133,stopX=passX-5.6;
+    const passX=-133, scale=2;
+    const passZ=(z:number)=>34+(z-S01_LAYOUT.transferZ)*scale;
+    const lipZ=passZ(TIP.edgeZ),backZ=passZ(TIP.farZ),wellZ=(lipZ+backZ)/2;
     const passDecks=new Map<number,THREE.Group>();
     function roadAtPass(from:number,to:number,level:number,parent:THREE.Object3D,width:number){
-      for(const [a,b] of [[from,passX-3.4],[passX+3.4,to]]){
-        box(b-a,4.7,width,(a+b)/2,level,34,0x7995a4,1,parent);
-      }
+      box(to-from,4.7,width,(from+to)/2,level,34,0x7995a4,1,parent);
     }
     for(const level of mine.levels){
       if(mine.stopes.some(st=>st.level===level)){
         roadAtPass(-170,170,level,scene,8);
-        const deck=new THREE.Group();deck.position.set(passX,level+2,34);
-        for(const z of [-2.8,2.8])box(7.2,.7,1.65,0,0,z,0x87938a,1,deck);
-        for(let x=-3;x<=3;x+=1.2)box(.22,.45,4.1,x,-.13,0,0xa6a18d,1,deck);
+        const deck=new THREE.Group();deck.position.set(passX,level,0);
+        box(20,4.7,18,0,-.01,42,0x7995a4,1,deck);
+        box(15,4.7,lipZ-50,0,0,(lipZ+50)/2,0x7995a4,1,deck);
+        for(const side of [-1,1]){
+          box(1.7,.95,.65,side*2.8,2.82,lipZ-.37,0xd9aa52,1,deck);
+          box(.5,2.8,backZ-lipZ,side*4.5,2.5,wellZ,0x919b96,1,deck);
+        }
+        for(let x=-4;x<=4;x+=1)box(.2,.36,backZ-lipZ,x,1.15,wellZ,0xa6a18d,1,deck);
         scene.add(deck);passDecks.set(level,deck);
       }else box(340,4.7,8,0,level,34,0x7995a4);
       box(340,4,5,0,level+5,-48,0x477782);
@@ -231,7 +239,7 @@ export default function MineView(props:Props){
       const lowerHeading=heading(s.level,34,s.z,0xa1b8c0);
       const localRoads=new THREE.Group(); group.add(localRoads);
       const roadEnd=s.x+36;
-      roadAtPass(passX-14,roadEnd,s.level,localRoads,8);
+      roadAtPass(passX-21,roadEnd,s.level,localRoads,8);
       box(82,4.7,6,s.x,drillY,accessZ,0x7598a4,1,localRoads);
       // Rock toggle in focus mode exposes short contacts, avoiding the global rock shell.
       const contacts=new THREE.Group();group.add(contacts);
@@ -288,7 +296,8 @@ export default function MineView(props:Props){
       wheel.rotation.x = Math.PI / 2; wheel.position.set(x,-2.55,z); truck.add(wheel);
     }
     const skip = box(11,14,11,-164,-369,34,0xf0c16c);
-    globalObjects.push(skip,box(6,128,6,passX,-304,34,0x887a66),
+    globalObjects.push(skip,box(6,128,6,passX,-304,wellZ,0x887a66,.56),
+      tube([new THREE.Vector3(passX,-365,wellZ),new THREE.Vector3(-142,-366,34)],2.5,0x887a66),
       box(23,17,17,-142,-366,34,0x567b88),
       tube([new THREE.Vector3(-142,-371,34),new THREE.Vector3(-164,-369,34)],3,0x809da7),
       label('井底矿仓',-136,-390,42,'#aad4df',1));
@@ -334,7 +343,7 @@ export default function MineView(props:Props){
       // at every speed. Preview only that one interval, including skip reversals.
       if(motion[0]!==p.state||speed!==sampleSpeed){
         motion=[p.state];snapshotAt=now;sampleSpeed=speed;
-        const moving=p.state.stopes.some(st=>st.job?.kind==='muck'&&!jobBlocked(p.state,st))||
+        const moving=p.state.stopes.some(st=>(st.job?.kind==='muck'||lastTruckReturning(st))&&!jobBlocked(p.state,st))||
           (p.state.systems.hoist&&(p.state.skip.position>0||p.state.skip.cargo>0||p.state.bin>0));
         if(speed&&moving)motion.push(tick(p.state,.25));
       }
@@ -418,21 +427,16 @@ export default function MineView(props:Props){
           if(filled)anchor.set(meta.x,topY,meta.z+(topY-meta.y)*dipOffset);
         }
       });
-      const vehicleIndex=a.stopes.findIndex(st=>st.job?.kind==='muck'||st.truck.cargo>0||st.unload||
-        (st.stage==='empty'&&st.truck.position===1&&!st.job));
+      const vehicleIndex=a.stopes.findIndex(st=>(!local||st.id===p.selected) && (st.job?.kind==='muck'||st.truck.cargo>0||st.unload||lastTruckReturning(st)));
       truck.visible=vehicleIndex>=0&&(!local||a.stopes[vehicleIndex].id===p.selected);
       if(truck.visible){
         const st=a.stopes[vehicleIndex],next=b.stopes[vehicleIndex],meta=mine.stopes[vehicleIndex];
-        const startZ=st.id==='S-01'?34:meta.z,crosscut=34-startZ,r=Math.min(7,crosscut),bend=r*Math.PI/2;
-        const length=crosscut-r+bend+meta.x-stopX-r;
-        const distance=length*mix(st.truck.position,next.truck.position,alpha);
-        let x=meta.x,z=34,yaw=0;
-        if(distance<crosscut-r){z=startZ+distance;yaw=Math.PI/2;}
-        else if(distance<crosscut-r+bend){
-          const turn=(distance-crosscut+r)/r;
-          x=meta.x-r+r*Math.cos(turn);z=34-r+r*Math.sin(turn);yaw=Math.PI/2-turn;
-        } else x=meta.x-r-(distance-crosscut+r-bend);
-        truck.position.set(x,meta.level+7,z);truck.rotation.y=yaw;
+        const route=truckRoutePose(mix(st.truck.position,next.truck.position,alpha),st.truck.cargo===0&&!st.unload);
+        // Only the straight haul between the two stations is stretched in the mine-wide schematic.
+        const span=THREE.MathUtils.clamp((route.x+22)/12,0,1);
+        const dx=meta.x-(passX+(LOADER_ROUTE.truckLoadX-TIP.x)*scale);
+        truck.position.set(passX+(route.x-TIP.x)*scale+span*dx,meta.level+7,passZ(route.z));
+        truck.rotation.y=route.heading-Math.PI;
         // Cab faces local −X. Lifting about the open rear sill raises the front.
         const u=st.unload;
         const phase=u?.phase;
@@ -450,7 +454,7 @@ export default function MineView(props:Props){
           for(let j=0;j<dropTimes.length;j++){
             const fly=(progress-dropTimes[j])/TO_GRATE;
             if(fly<0||fly>1)continue;
-            const targetX=5.6+(j%2===0?0:1.2);
+            const targetX=6.9+.9*Math.sin(j*1.77);
             const px=mix(4.43,targetX,fly);
             const py=mix(.38,-4.9,.23*fly+.77*fly*fly);
             shower.setMatrixAt(shower.count++,dotMatrix.makeTranslation(px,py,1.22*Math.sin(j*2.9)));

@@ -75,6 +75,9 @@
     "fillDuration": 14,
     "cureDuration": 24,
     "binCapacity": 180,
+    "passCapacity": 60,
+    "passTransitSeconds": 4,
+    "passOutletRate": 4,
     "contaminantDecay": 0.22,
     "inspectionThreshold": 10,
     "waterInflow": 0.65,
@@ -82,7 +85,7 @@
     "waterLimit": 65,
     "truckCapacity": 30,
     "skipCapacity": 20,
-    "truckLeg": 3,
+    "truckLeg": 16,
     "skipLeg": 2,
     "loaderCapacity": 5,
     "loaderSeconds": {

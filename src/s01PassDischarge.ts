@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { mine } from './engine';
 import type { Stope } from './engine';
-import { S01_LAYOUT as layout } from './s01Layout';
+import { TIP } from './s01Layout';
 import { TO_GRATE, parcelRelease, sillFraction, truckBedAngle } from './truckDumpMotion';
 
 const capacity=mine.simulation.truckCapacity;
@@ -11,9 +11,29 @@ const lerp=T.MathUtils.lerp;
 
 /** A unit of flight time ends at the grate face. Velocity remains horizontal
  * through the opening while gravity accelerates the downward component. */
-export function inFlight(out:T.Vector3,lip:T.Vector3,targetX:number,targetZ:number,t:number) {
+export function inFlight(out:T.Vector3,lip:T.Vector3,targetX:number,targetZ:number,t:number,radius=0) {
   const initialDrop=.14;
-  return out.set(lerp(lip.x,targetX,t),lip.y-initialDrop*t-(lip.y-.035-initialDrop)*t*t,lerp(lip.z,targetZ,t));
+  return out.set(lerp(lip.x,targetX,t),lip.y-initialDrop*t-(lip.y-TIP.grizzlyY-radius-initialDrop)*t*t,lerp(lip.z,targetZ,t));
+}
+
+/** The grate bars run parallel to the discharge. Truck-local Z is transverse
+ * across the bars. Deflection starts only after a chip contacts their top. */
+export function atGrizzly(out:T.Vector3,lip:T.Vector3,targetX:number,targetZ:number,flight:number,r:number) {
+  inFlight(out,lip,targetX,targetZ,flight,r);
+  if(flight<=1)return out;
+  const bar=TIP.firstBarX+Math.round((targetZ-TIP.firstBarX)/TIP.barPitch)*TIP.barPitch;
+  const offset=targetZ-bar,half=TIP.barWidth/2;
+  if(Math.abs(offset)>half+r+Math.abs(targetZ-lip.z)*.09)return out;
+  const sign=offset<0?-1:1,run=.16;
+  const after=flight-1,across=Math.min(after/run,1);
+  const cleared=bar+sign*(half+r+.022);
+  out.z=lerp(targetZ,cleared,across*across*(3-2*across));
+  // Contact dissipates most of the longitudinal velocity. Gravity resumes at
+  // the edge of the bar, with the same acceleration as in the incoming fall.
+  out.x=targetX+(targetX-lip.x)*.16*after;
+  out.y=TIP.grizzlyY+r+.003+4*r*.35*across*(1-across)
+    -(lip.y-TIP.grizzlyY-r-.14)*Math.max(0,after-run)**2;
+  return out;
 }
 
 export function createPassDischarge(truck:T.Group,bed:T.Group,material:T.MeshStandardMaterial) {
@@ -31,13 +51,11 @@ export function createPassDischarge(truck:T.Group,bed:T.Group,material:T.MeshSta
   const stones=Array.from({length:parcelCount},(_,i)=>{
     const release=parcelRelease((i+.5)/parcelCount);
     const size=sample();
-    // Coarser fragments travel into the near slot; smaller chips spread further.
-    const far=size<.5&&sample()<.45;
     const radius=.033+.06*size;
-    const lane=1.78*(sample()-.5),targetZ=lane*.63+.045*(sample()-.5);
-    const targetX=-(layout.grateOffsetX+(far?1.415:1.025))+(sample()-.5)*(size>.65?.009:.030);
+    const lane=1.78*(sample()-.5),targetZ=lane+.075*(sample()-.5);
+    const throwDistance=1.19+.48*sample();
     return {release,angle:truckBedAngle('pour',release),remaining:1-sillFraction(release),radius,lane,
-      targetX,targetZ,upstream:1.50+.45*sample(),tint:shades[Math.floor(sample()*shades.length)],
+      throwDistance,targetZ,upstream:1.50+.45*sample(),tint:shades[Math.floor(sample()*shades.length)],
       a:sample()*6.28,b:sample()*6.28,c:sample()*6.28};
   });
 
@@ -77,12 +95,13 @@ export function createPassDischarge(truck:T.Group,bed:T.Group,material:T.MeshSta
     if(!u || u.phase!=='pour')return;
     const scale=Math.cbrt(u.load/capacity);
     for(const stone of stones) {
-      const {release,lane,targetX,targetZ}=stone;
+      const {release,lane,targetZ}=stone;
       if(release>p+slideDuration)break;
       const flight=(p-release)/TO_GRATE;
-      if(flight>1.135)continue;
+      if(flight>1.95)continue;
       const radius=stone.radius*scale;
       lip.set(0,.42+radius,lane).applyAxisAngle(axis,stone.angle).add(bed.position);
+      const targetX=lip.x-stone.throwDistance;
       if(flight<0){
         const slide=1+(p-release)/slideDuration;
         const front=stone.upstream-.94*(1-stone.remaining);
@@ -94,7 +113,8 @@ export function createPassDischarge(truck:T.Group,bed:T.Group,material:T.MeshSta
         const crown=.89*scale*stone.remaining**.45*(1-slide)**1.5;
         particle.position.set(x,floor+crown+radius,lane).applyAxisAngle(axis,angle).add(bed.position);
       } else {
-        inFlight(particle.position,lip,targetX,targetZ,flight);
+        atGrizzly(particle.position,lip,targetX,targetZ,flight,radius);
+        if(particle.position.y < -1.55) continue; // Inside the lined pocket, below the collar.
       }
       particle.rotation.set(stone.a+p*4,stone.b+p*5,stone.c+p*6);
       particle.scale.set(radius,radius*.78,radius*.82);

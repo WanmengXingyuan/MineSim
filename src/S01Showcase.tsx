@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {State,Stope} from './engine';
-import {jobBlocked,mine,stageLabels} from './engine';
+import {jobBlocked,mine,previewTruckDischarge,stageLabels} from './engine';
 import {S01_LAYOUT as L} from './s01Layout';
 import {createS01Vehicles} from './s01Vehicles';
 import {createContents} from './s01Contents';
@@ -10,14 +10,20 @@ import {rockShell,stoneTexture} from './s01Rock';
 import {addServices} from './s01Services';
 import {createProcessEquipment} from './s01Process';
 import S01Atlas from './S01Atlas';
+import {batchGalleryFixtures,frameBudget,manageGalleryLights} from './s01RenderBudget';
 import './s01Showcase.css';
 
 type CameraMode='cutaway'|'inside';
-type Station='drawpoint'|'bay'|'loading';
-type Props={state:State;cameraMode:CameraMode;reset:number;running:boolean;speed:number;rehearsal:boolean};
+type Station='drawpoint'|'bay'|'loading'|'pass';
+type Props={state:State;cameraMode:CameraMode;reset:number;running:boolean;speed:number;rehearsal:boolean;passRequest:number;economy:boolean};
 type Walk='forward'|'back'|'left'|'right'|'turnLeft'|'turnRight';
 const directions:Record<string,Walk>={KeyW:'forward',ArrowUp:'forward',KeyS:'back',ArrowDown:'back',KeyA:'left',ArrowLeft:'turnLeft',KeyD:'right',ArrowRight:'turnRight',KeyQ:'turnLeft',KeyE:'turnRight'};
 const clamp=T.MathUtils.clamp;
+function stationFov(location:Station,aspect:number){
+  if(location==='loading')return aspect<1.55?66:47;
+  if(location==='pass')return aspect<1.1?75:59;
+  return 71;
+}
 
 function displayPose(st:Stope,state:State,dt:number):Stope{
   if(dt<=0||st.job?.kind!=='muck'||jobBlocked(state,st))return st;
@@ -27,11 +33,13 @@ function displayPose(st:Stope,state:State,dt:number):Stope{
   const loader=movingBucket ? {
     ...st.loader,progress:Math.min(1,st.loader.progress+dt/cfg.loaderSeconds[st.loader.phase]),
   }:st.loader;
-  const movingTruck=st.truck.position>0&&st.truck.position<1;
+  const movingTruck=!st.unload&&(st.truck.position>0&&st.truck.position<1 ||
+    st.truck.position===0&&departing&&(st.loader.phase!=='return'||st.loader.progress>=.5) ||
+    st.truck.position===1&&st.truck.cargo===0);
   const truck=movingTruck ? {
     ...st.truck,position:clamp(st.truck.position+(st.truck.cargo>0?dt:-dt)/cfg.truckLeg,0,1),
   }:st.truck;
-  return {...st,loader,truck};
+  return previewTruckDischarge({...st,loader,truck},dt);
 }
 
 function groundIsClear(x:number,z:number){
@@ -55,12 +63,13 @@ function destroyScene(scene:T.Scene,renderer:T.WebGLRenderer){
 }
 export default function S01Showcase(props:Props){
   const [failed,setFailed]=useState(false);
-  const [station,setStationLabel]=useState<Station>(props.rehearsal?'loading':'drawpoint');
+  const [station,setStationLabel]=useState<Station>(props.passRequest>0?'pass':props.rehearsal?'loading':'drawpoint');
+  const fixedView=station==='loading'||station==='pass';
   const stationRef=useRef(station);
   const mount=useRef<HTMLDivElement>(null),live=useRef(props);live.current=props;
   const drawLabel=useRef<HTMLSpanElement>(null),haulLabel=useRef<HTMLSpanElement>(null);
   const held=useRef(new Set<Walk>());
-  const tools=useRef<{reset:()=>void;station:(location:Station)=>void}|null>(null);
+  const tools=useRef<{reset:()=>void;station:(location:Station)=>void;wake:()=>void}|null>(null);
   const stope=props.state.stopes.find(st=>st.id==='S-01')!;
   useEffect(()=>{
     const host=mount.current;
@@ -70,9 +79,11 @@ export default function S01Showcase(props:Props){
     catch{setFailed(true);return;}
     const canvas=renderer.domElement;
     canvas.tabIndex=0;canvas.setAttribute('aria-label','S-01 地下作业空间，剖视可旋转缩放，井下可使用方向键行走并拖动观察');
-    host.appendChild(canvas);renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+    host.appendChild(canvas);
+    const resolution=frameBudget(renderer);
     renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.21;
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
     const scene=new T.Scene();
     const camera=new T.PerspectiveCamera(35,1,.08,420);
     const orbit=new OrbitControls(camera,canvas);
@@ -104,6 +115,8 @@ export default function S01Showcase(props:Props){
     taskLight.shadow.bias=-.0003;
     bayLamp.add(taskLight,taskLight.target);
     const map=stoneTexture(),common=new T.Group();scene.add(common);addServices(common,map);
+    batchGalleryFixtures(common);
+    const updateLights=manageGalleryLights(common);
     const fleet=createS01Vehicles();common.add(fleet.group);
     const process=createProcessEquipment();common.add(process.group);
     const assemblies=new Map<CameraMode,{group:T.Group;contents:ReturnType<typeof createContents>}>();
@@ -121,22 +134,33 @@ export default function S01Showcase(props:Props){
     backplate.position.y=-3.55;backplate.rotation.x=-Math.PI/2;backplate.receiveShadow=true;scene.add(backplate);
     let mode:CameraMode|null=null,yaw=0,pitch=0,drag:number|null=null,mx=0,my=0;
     const eye=new T.Vector3();
+    let frame=0,last=0,tracked=false,inView=true,disposed=false,continuous=false;
+    let shadowDirty=true,lastShadow=-Infinity,economy=false;
+    function wake(){
+      if(frame===0 && inView && !disposed && !document.hidden)frame=requestAnimationFrame(render);
+    }
     function setStation(location:Station){
       stationRef.current=location;
       setStationLabel(location);
-      camera.fov=location==='loading'?(camera.aspect<1.55?66:47):71;
+      camera.fov=stationFov(location,camera.aspect);camera.zoom=1;
       camera.updateProjectionMatrix();
       if (location==='loading'){
         // Elevated side view in the flared bay, looking across the rear sill.
         eye.set(4.35,3.26,17.30);
         yaw=Math.atan2(-.95-eye.x,eye.z-L.transferZ);
         pitch=Math.atan2(2.24-eye.y,Math.hypot(eye.x+.95,L.transferZ-eye.z));
+      } else if(location==='pass'){
+        // Look across the rear pivot and central grate from the near-side wall.
+        eye.set(L.passX+8.0,3.02,L.transferZ+2.85);
+        const targetX=L.passX+1.25;
+        yaw=Math.atan2(targetX-eye.x,eye.z-L.transferZ);
+        pitch=Math.atan2(2.32-eye.y,Math.hypot(targetX-eye.x,L.transferZ-eye.z));
       } else if(location==='bay'){
         eye.set(8.45,1.77,17.75);yaw=Math.atan2(-8.45,17.75-23.35);pitch=.07;
       } else {
         eye.set(1.65,1.76,16.1);yaw=Math.atan2(-1.65,15);pitch=.075;
       }
-      held.current.clear();
+      held.current.clear();wake();
     }
     function resetCamera(){
       if(live.current.cameraMode==='inside'){setStation(stationRef.current);return;}
@@ -144,27 +168,42 @@ export default function S01Showcase(props:Props){
       const ar=camera.aspect;
       const distance=ar<1.32?Math.max(1,1.32/ar):1;
       camera.position.copy(orbit.target).add(new T.Vector3(86,22,22).multiplyScalar(distance));
-      orbit.update();
+      orbit.update();wake();
     }
-    tools.current={reset:resetCamera,station:setStation};
+    tools.current={reset:resetCamera,station:setStation,wake};
     function setMode(next:CameraMode){
       const indoor=next==='inside';
       assemblies.forEach(a=>{a.group.visible=false;});
       assembly(next).group.visible=true;orbit.enabled=!indoor;
-      camera.fov=indoor?71:35;camera.near=indoor?.06:.32;camera.updateProjectionMatrix();
+      camera.fov=indoor?71:35;camera.zoom=1;camera.near=indoor?.06:.32;camera.updateProjectionMatrix();
       scene.background=new T.Color(indoor?0x20292d:0x28343a);
       scene.fog=indoor?new T.FogExp2(0x272a2c,.015):new T.Fog(0x28343a,96,185);
       ambient.intensity=indoor?1.11:1.8;sun.visible=rim.visible=backplate.visible=!indoor;
       bayLamp.visible=indoor;
       canvas.style.cursor=indoor?'crosshair':'grab';
-      mode=next;held.current.clear();resetCamera();
+      mode=next;shadowDirty=true;held.current.clear();resetCamera();
     }
     const resize=new ResizeObserver(()=>{
       const w=host.clientWidth,h=host.clientHeight;if(w<1||h<1)return;
-      renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+      resolution.resize(w,h);camera.aspect=w/h;
+      if(mode==='inside')camera.fov=stationFov(stationRef.current,camera.aspect);
+      camera.updateProjectionMatrix();wake();
       if(mode==='cutaway')resetCamera();
     });
     resize.observe(host);
+    function visibility(){
+      if(!inView || document.hidden){
+        cancelAnimationFrame(frame);frame=0;continuous=false;last=0;resolution.restart();
+        held.current.clear();
+      } else wake();
+    }
+    const intersection=new IntersectionObserver(entries=>{
+      inView=entries.some(e=>e.isIntersecting);visibility();
+    });
+    intersection.observe(host);
+    document.addEventListener('visibilitychange',visibility);
+    orbit.addEventListener('change',wake);
+    orbit.addEventListener('start',wake);
     function down(e:PointerEvent){
       canvas.focus({preventScroll:true});
       if(mode!=='inside'||e.button!==0)return;
@@ -172,18 +211,19 @@ export default function S01Showcase(props:Props){
     }
     function move(e:PointerEvent){
       if(mode!=='inside'||drag!==e.pointerId)return;
-      yaw+=(e.clientX-mx)*.005;pitch=clamp(pitch-(e.clientY-my)*.004,-1.07,1.1);mx=e.clientX;my=e.clientY;
+      yaw+=(e.clientX-mx)*.005;pitch=clamp(pitch-(e.clientY-my)*.004,-1.07,1.1);mx=e.clientX;my=e.clientY;wake();
     }
     function up(e:PointerEvent){if(e.pointerId===drag)drag=null;}
     function zoom(e:WheelEvent){
-      if(mode!=='inside'||stationRef.current!=='loading')return;
+      if(mode!=='inside'||(stationRef.current!=='loading'&&stationRef.current!=='pass'))return;
       e.preventDefault();
-      camera.fov=clamp(camera.fov*Math.exp(clamp(e.deltaY,-180,180)*.001),34,75);
-      camera.updateProjectionMatrix();
+      const effective=clamp(camera.getEffectiveFOV()*Math.exp(clamp(e.deltaY,-180,180)*.001),34,75);
+      camera.zoom=Math.tan(T.MathUtils.degToRad(camera.fov/2))/Math.tan(T.MathUtils.degToRad(effective/2));
+      camera.updateProjectionMatrix();wake();
     }
     function keydown(e:KeyboardEvent){
       const direction=directions[e.code];
-      if(mode==='inside'&&direction){e.preventDefault();held.current.add(direction);}
+      if(mode==='inside'&&direction){e.preventDefault();held.current.add(direction);wake();}
     }
     function keyup(e:KeyboardEvent){if(directions[e.code])held.current.delete(directions[e.code]);}
     const blur=()=>{drag=null;held.current.clear();};
@@ -198,14 +238,15 @@ export default function S01Showcase(props:Props){
       const forward=Number(keys.has('forward'))-Number(keys.has('back'));
       const right=Number(keys.has('right'))-Number(keys.has('left'));
       yaw+=dt*1.44*(Number(keys.has('turnRight'))-Number(keys.has('turnLeft')));
-      const speed=stationRef.current==='loading'?0:dt*4.5/Math.max(1,Math.hypot(forward,right));
+      const fixed=stationRef.current==='loading'||stationRef.current==='pass';
+      const speed=fixed?0:dt*4.5/Math.max(1,Math.hypot(forward,right));
       const nextX=eye.x+speed*(forward*Math.sin(yaw)+right*Math.cos(yaw));
       const nextZ=eye.z+speed*(-forward*Math.cos(yaw)+right*Math.sin(yaw));
       if(groundIsClear(nextX,eye.z))eye.x=nextX;
       if(groundIsClear(eye.x,nextZ))eye.z=nextZ;
       camera.position.copy(eye);camera.rotation.order='YXZ';camera.rotation.set(pitch,-yaw,0);
     }
-    let frame=0,last=0,snapshotAt=0,previousState:State|undefined,previousSpeed=0,previousRunning=false;
+    let snapshotAt=0,previousState:State|undefined,previousSpeed=0,previousRunning=false;
     const markerPosition=new T.Vector3();
     function placeLabel(el:HTMLSpanElement|null,x:number,y:number,z:number){
       if(!el)return;
@@ -217,28 +258,50 @@ export default function S01Showcase(props:Props){
       return sx;
     }
     function render(now:number){
-      const p=live.current;
-      if(p.cameraMode!==mode)setMode(p.cameraMode);
+      frame=0;
+      if(disposed||!inView||document.hidden)return;
+      const p=live.current,modeChanged=p.cameraMode!==mode;
+      if(modeChanged)setMode(p.cameraMode);
+      if(economy!==p.economy){
+        economy=p.economy;resolution.setEconomy(economy);
+        renderer.shadowMap.enabled=sun.castShadow=taskLight.castShadow=!economy;
+        shadowDirty=true;
+      }
       const st=p.state.stopes.find(s=>s.id==='S-01')!;
-      if(previousState!==p.state||previousSpeed!==p.speed||previousRunning!==p.running){
+      const newSnapshot=previousState!==p.state;
+      if(newSnapshot||previousSpeed!==p.speed||previousRunning!==p.running){
         snapshotAt=now;previousState=p.state;previousRunning=p.running;previousSpeed=p.speed;
       }
-      const poseTime=p.running?clamp((now-snapshotAt)/1000,0,.25)*p.speed:0;
-      // Interpolate only the continuous pose within the authoritative phase. Cargo,
-      // phase transitions, stops, and snapshots remain owned by the simulation engine.
-      assembly(p.cameraMode).contents.update(st);fleet.update(displayPose(st,p.state,poseTime));process.update(st,p.state);
-      if(mode==='inside')moveEye(Math.min(.06,Math.max(0,(now-last)/1000)));
-      else orbit.update();
+      const movingFleet=p.running&&st.job?.kind==='muck'&&!jobBlocked(p.state,st);
+      const poseTime=movingFleet?clamp((now-snapshotAt)*p.speed/1000,0,.25):0;
+      if(newSnapshot||modeChanged){
+        assembly(p.cameraMode).contents.update(st);
+        process.update(st,p.state);
+        shadowDirty=true;
+      }
+      if(newSnapshot||modeChanged||movingFleet||tracked!==movingFleet)fleet.update(displayPose(st,p.state,poseTime));
+      tracked=movingFleet;
+      const dt=continuous?Math.min(.06,Math.max(0,(now-last)/1000)):0;
+      if(mode==='inside')moveEye(dt);
+      const orbitMoved=mode==='cutaway'&&orbit.update();
+      updateLights(camera,mode==='inside',economy);
+      if(continuous)resolution.sample(now);else resolution.restart();
+      const shadowDue=(shadowDirty||movingFleet)&&(now-lastShadow>=110 || !movingFleet || modeChanged);
+      if(shadowDue&&!economy){renderer.shadowMap.needsUpdate=true;lastShadow=now;shadowDirty=false;}
       last=now;renderer.render(scene,camera);
       if(mode==='cutaway'){
         const a=placeLabel(drawLabel.current,0,.8,L.drawZ+1.5);
         const b=placeLabel(haulLabel.current,L.passX+L.grateOffsetX,.1,L.transferZ);
         if(a!==undefined&&b!==undefined&&Math.abs(a-b)<92&&haulLabel.current)haulLabel.current.style.visibility='hidden';
       }
-      frame=requestAnimationFrame(render);
+      continuous=Boolean(movingFleet||held.current.size||orbitMoved);
+      if(continuous)wake();
     }
-    frame=requestAnimationFrame(render);
+    wake();
     return()=>{
+      disposed=true;intersection.disconnect();
+      document.removeEventListener('visibilitychange',visibility);
+      orbit.removeEventListener('change',wake);orbit.removeEventListener('start',wake);
       cancelAnimationFrame(frame);resize.disconnect();orbit.dispose();tools.current=null;held.current.clear();
       canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);
       canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);
@@ -249,18 +312,20 @@ export default function S01Showcase(props:Props){
     };
   },[failed]);
   useEffect(()=>{tools.current?.reset();},[props.reset]);
+  useEffect(()=>{if(props.passRequest) tools.current?.station(props.passRequest>0?'pass':'loading');},[props.passRequest]);
+  useEffect(()=>{tools.current?.wake();},[props.state,props.cameraMode,props.speed,props.running,props.economy]);
   if(failed)return <div className="s01-error"><p role="status">三维绘图不可用，已切换到同一采场的工程图。</p><S01Atlas state={props.state}/></div>;
   return <div className="s01-showcase">
     <div className="s01-canvas" ref={mount}/>
     {props.cameraMode==='cutaway'&&<><span className="s01-map-label" ref={drawLabel}>出矿点</span><span className="s01-map-label" ref={haulLabel}>溜井受矿口</span></>}
     <div className="s01-caption"><strong>S-01 <span>−240 m</span></strong><small>{stageLabels[stope.stage]} · {props.running?'模拟运行中':'模拟已暂停'}</small></div>
     {props.cameraMode==='inside'?<div className="s01-inside-controls">
-      <div className="s01-stations" role="group" aria-label="巷内观察位置">{(['drawpoint','bay','loading'] as const).map(id=>
+      <div className="s01-stations" role="group" aria-label="巷内观察位置">{(['drawpoint','bay','loading','pass'] as const).map(id=>
         <button type="button" key={id} aria-pressed={station===id} onClick={()=>tools.current?.station(id)}>
-          {{drawpoint:'出矿点',bay:'装车湾',loading:'装载近景'}[id]}</button>)}</div>
-      <span>{station==='loading'?'拖动环视 · 滚轮变焦':'拖动环视 · WASD 行走 · ← → 转身'}</span>
-      {station!=='loading'&&<div className="s01-walk">{([['left','左移'],['forward','前进'],['back','后退'],['right','右移']] as const).map(([dir,label])=>
-        <button key={dir} type="button" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);held.current.add(dir);}} onPointerUp={()=>held.current.delete(dir)} onPointerCancel={()=>held.current.delete(dir)} onLostPointerCapture={()=>held.current.delete(dir)} aria-label={label}>{label}</button>)}</div>}
+          {{drawpoint:'出矿点',bay:'装车湾',loading:'装载近景',pass:'溜井卸矿'}[id]}</button>)}</div>
+      <span>{fixedView?'拖动环视 · 滚轮变焦':'拖动环视 · WASD 行走 · ← → 转身'}</span>
+      {!fixedView&&<div className="s01-walk">{([['left','左移'],['forward','前进'],['back','后退'],['right','右移']] as const).map(([dir,label])=>
+        <button key={dir} type="button" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);held.current.add(dir);tools.current?.wake();}} onPointerUp={()=>held.current.delete(dir)} onPointerCancel={()=>held.current.delete(dir)} onLostPointerCapture={()=>held.current.delete(dir)} aria-label={label}>{label}</button>)}</div>}
     </div>:<div className="s01-hint">拖动旋转 · 滚轮缩放</div>}
   </div>;
 }

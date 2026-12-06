@@ -40,12 +40,35 @@ export function nextUnloading(state: State, stopAtFirstTruck: boolean): State {
   if (current.stage !== 'ready' || (current.job ? jobBlocked(state,current) : blockReason(state,current.id,'muck'))) return state;
   let next = current.job ? state : act(state,current.id,'muck');
   const cycles = mine.simulation.loaderSeconds;
-  const limit = cycles.scoop + cycles.carry + cycles.tip + cycles.return + 2 * mine.simulation.truckLeg + 2;
+  const limit = cycles.scoop + cycles.carry + cycles.tip + cycles.return + 2 * mine.simulation.truckLeg + dumpSeconds() + 2;
   for (let t=0; t<limit; t+=.25) {
     next=tick(next,.25);
     const st=next.stopes[0];
     if (!st.job || jobBlocked(next,st) || (stopAtFirstTruck && firstTruckLoaded(next))) break;
     if (st.loader.phase==='tip' && st.loader.progress===0) break;
+  }
+  return next;
+}
+
+function dumpSeconds() {
+  const {raise, pour, lower} = mine.simulation.truckUnloadSeconds;
+  return raise + pour + lower;
+}
+
+/** Advance the actual rehearsal to the next parked truck, preserving every transfer and interlock. */
+export function nextTruckUnloading(state: State): State {
+  const initial = state.stopes[0];
+  if (initial.unload || initial.stage !== 'ready' ||
+      (initial.job ? jobBlocked(state,initial) : blockReason(state,initial.id,'muck'))) return state;
+  let next = initial.job ? state : act(state,initial.id,'muck');
+  const cfg = mine.simulation;
+  const cycleSeconds = Object.values(cfg.loaderSeconds).reduce((a,b)=>a+b,0);
+  const buckets = Math.ceil(cfg.truckCapacity/cfg.loaderCapacity);
+  const limit = (buckets+1)*cycleSeconds + cfg.truckLeg*2 + 2;
+  for (let seconds=0; seconds<limit; seconds+=.25) {
+    next = tick(next,.25);
+    const st = next.stopes[0];
+    if (st.unload || !st.job || jobBlocked(next,st)) break;
   }
   return next;
 }

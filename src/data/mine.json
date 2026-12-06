@@ -90,6 +90,11 @@
       "carry": 3,
       "tip": 1,
       "return": 3
+    },
+    "truckUnloadSeconds": {
+      "raise": 2,
+      "pour": 4,
+      "lower": 2
     }
   }
 }

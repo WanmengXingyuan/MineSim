@@ -108,6 +108,9 @@ export function addServices(parent:T.Group,rock:T.Texture){
     block(4.1,.22,.14,throatX,-.23,L.transferZ+side*1.17,rims);
   }
   for(let x=-1.9;x<=2;x+=.39)block(.105,.17,4.54,throatX+x,-.018,L.transferZ,steel);
+  // Deck plates span the opening under both 0.54 m tyres. The centre remains an open grizzly.
+  const wheelDeck=mat(0x737878,.58,.54);
+  for(const side of [-1,1])block(4.38,.142,.63,throatX,.003,L.transferZ+side*1.06,wheelDeck);
   function lamp(x:number,y:number,z:number,angle=0){
     const fixture=new T.Group();fixture.position.set(x,y,z);fixture.rotation.y=angle;parent.add(fixture);
     function part(w:number,h:number,d:number,px:number,py:number,pz:number,material:T.Material) {
@@ -130,9 +133,10 @@ export function addServices(parent:T.Group,rock:T.Texture){
     const softened=new T.Color(color).lerp(new T.Color(0xd2dde1),.50);
     const point=new T.PointLight(softened,intensity*.36,20,2);point.position.set(x,y-.38,z+.15);parent.add(point);
     // The diffuser is visible from the camera; a separate low-glare wash reaches the floor and plant.
-    if(i===0 || i===2){
-      const wash=new T.SpotLight(softened,i===2?104:50,17,.92,.83,2);
-      wash.position.set(x,y-.25,z);wash.target.position.set(i===2?.3:.1,.68,i===2?23.6:5.0);
+    if(i===0 || i===2 || i===4){
+      const wash=new T.SpotLight(softened,i===0?50:104,17,.92,.83,2);
+      wash.position.set(x,y-.25,z);
+      wash.target.position.set(i===4?throatX:i===2?.3:.1,.68,i===4?L.transferZ:i===2?23.6:5.0);
       parent.add(wash,wash.target);
     }
   });

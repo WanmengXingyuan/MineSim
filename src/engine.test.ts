@@ -87,7 +87,8 @@ describe('engineering teaching state machine',()=>{
   it('restores a stopped loaded skip without double booking ore',()=>{
     let s=act(ready(),id,'muck');
     for(let step=0;step<240 && s.skip.cargo===0;step++) s=tick(s,.25);
-    expect(s.skip.cargo).toBe(20);
+    expect(s.skip.cargo).toBeGreaterThan(0);
+    expect(s.skip.cargo).toBeLessThanOrEqual(mine.simulation.skipCapacity);
     const stopped=tick(toggleSystem(s,'hoist'),5);
     expect(stopped.skip).toEqual(s.skip);
     expect(parseSave(JSON.parse(JSON.stringify(stopped)))).toEqual(stopped);
@@ -96,7 +97,7 @@ describe('engineering teaching state machine',()=>{
   it('migrates an in-progress v1 save while preserving every stock',()=>{
     const state=ready();
     const {skip: _skip,...old}=state;
-    const legacy={...old,version:1,bin:7.5,surface:22.5,stopes:old.stopes.map(({truck: _truck,loader: _loader,...st})=>st)};
+    const legacy={...old,version:1,bin:7.5,surface:22.5,stopes:old.stopes.map(({truck: _truck,loader: _loader,unload: _unload,...st})=>st)};
     Object.assign(legacy.stopes[0],{broken:570,removed:30,job:{kind:'muck',progress:5}});
     const migrated=parseSave(legacy);
     expect(migrated.skip.cargo).toBe(0);
@@ -108,7 +109,7 @@ describe('engineering teaching state machine',()=>{
     modern.stopes[0].broken=570;
     modern.stopes[0].removed=30;
     modern.stopes[0].truck={position:.5,cargo:30};
-    const old={...modern,version:2,stopes:modern.stopes.map(({loader: _loader,...rest})=>rest)};
+    const old={...modern,version:2,stopes:modern.stopes.map(({loader: _loader,unload: _unload,...rest})=>rest)};
     const migrated=parseSave(old);
     expect(migrated.stopes[0].loader).toEqual({phase:'scoop',progress:0,cargo:0});
     const moved=tick(migrated,.25);

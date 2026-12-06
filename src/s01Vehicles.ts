@@ -6,7 +6,10 @@ import type { Stope } from './engine';
 import mine from './data/mine.json';
 import { S01_LAYOUT } from './s01Layout';
 import { LOADER_ROUTE, loaderPose, smoothStep as smooth } from './s01Route';
-import { dischargeFractions, dumpAngle, FALL_TIME, releaseTime } from './s01Discharge';
+import { dumpAngle } from './s01Discharge';
+import { makeBedLoad } from './s01BedLoad';
+import { createBucketTransfer } from './s01BucketTransfer';
+import { createPassDischarge, passBedTonnes, passHeapOffset } from './s01PassDischarge';
 
 // Coordinates within a vehicle: the nose points along +X, the axle along Z.
 // The loader and truck use the actual cargo on the respective carrier in the engine.
@@ -17,7 +20,7 @@ type SidePoint = [number, number];
 type BedSection = [number, number, number]; // local x, y, half-width
 
 const layout = S01_LAYOUT;
-const { truckCapacity, loaderCapacity: bucketCapacity } = mine.simulation;
+const bucketCapacity = mine.simulation.loaderCapacity;
 const clamp = THREE.MathUtils.clamp;
 const lerp = THREE.MathUtils.lerp;
 function coat(color: number, roughness = .76, metalness = .15) {
@@ -211,47 +214,17 @@ export function createS01Vehicles() {
     }
     rod(bed,[.23,1.07,side*1.16],[3.78,1.34,side*1.16],.07,yellow);
   }
-  const truckOre=vehicleOreHeap(bed,3.35,1.92,1.74,rock,[2.08,.15,0]);
-  bed.name='货厢'; truckOre.name='车厢矿堆'; bucketOre.name='斗内矿石';
+
+  bed.name='货厢'; bucketOre.name='斗内矿石';
   truck.rotation.y=Math.PI;
   panels(loader,truck);
   batchRigid(root);
   finishFleetPaint(root,[yellow,ochre,lining,steel]);
   const updateHydraulics=createLiftCylinders(front,boom);
+  const {setTonnes:setTruckOreTonnes}=makeBedLoad(bed,rock);
 
-  const parcels = 32;
-  const stream = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1,0),rock,parcels);
-  stream.name='卸斗矿流'; stream.count=0; stream.castShadow=true;
-  stream.instanceMatrix.setUsage(THREE.DynamicDrawUsage); stream.frustumCulled=false; root.add(stream);
-  const particle=new THREE.Object3D(), lip=new THREE.Vector3(), pinFrame=new THREE.Matrix4();
-  const axle=new THREE.Vector3(0,0,1);
-  function updateStream(progress: number, bucketTonnes: number, bedTonnes: number) {
-    stream.count=0;
-    if (bucketTonnes<=0) return;
-    boom.updateWorldMatrix(true,false);
-    pinFrame.copy(root.matrixWorld).invert().multiply(boom.matrixWorld);
-    const sizeFactor=Math.cbrt(bucketTonnes/bucketCapacity);
-    for(let i=0; i<parcels; i++){
-      const release=releaseTime((i+.5)/parcels), u=(progress-release)/FALL_TIME;
-      if(u<0 || u>=1)continue;
-      const lane=Math.sin(i*7.36)*.72, radius=.10+.045*(.5+.5*Math.sin(i*5.2));
-      // Sample the actual lip at this parcel's release angle, and keep its
-      // flight independent of the bucket's subsequent rotation.
-      lip.set(1.31,-.12,lane).applyAxisAngle(axle,dumpAngle(release)-boom.rotation.z);
-      lip.add(bucket.position).applyMatrix4(pinFrame);
-      const landingX=LOADER_ROUTE.truckLoadX+.43+.46*Math.sin(i*8.87);
-      const landingZ=layout.transferZ+lane*.62;
-      const loadAtLanding=bedTonnes+bucketTonnes*dischargeFractions(release+FALL_TIME).bed;
-      const crest=1.59*(loadAtLanding/truckCapacity)**.45*(1-.3*Math.abs(lane));
-      const landingY=1.66+crest;
-      particle.position.set(lerp(lip.x,landingX,u),lerp(lip.y,landingY,.20*u+.8*u*u),lerp(lip.z,landingZ,u));
-      particle.rotation.set(i*.5+u, i*1.3-u*2, u+i);
-      const r=sizeFactor*radius;
-      particle.scale.set(r,r*.75,r*.84); particle.updateMatrix();
-      stream.setMatrixAt(stream.count++,particle.matrix);
-    }
-    if(stream.count)stream.instanceMatrix.needsUpdate=true;
-  }
+  const transfer=createBucketTransfer(root,boom,bucket,rock);
+  const passDischarge=createPassDischarge(truck,bed,rock);
 
   function contactShadow(parent: Group, centerX: number, length: number, width: number, axles: number[], gauge: number) {
     const size = 64;
@@ -329,10 +302,12 @@ export function createS01Vehicles() {
   function update(st: Stope) {
     const cycle=st.loader;
     const t=clamp(cycle.progress,0,1);
-    const show=st.stage==='ready' || st.truck.cargo>0 || cycle.cargo>0 ||
+    const parkedAfterLastLoad=st.stage==='empty' && st.truck.position===1 && st.removed>0;
+    const show=parkedAfterLastLoad || st.stage==='ready' || st.truck.cargo>0 || cycle.cargo>0 ||
       (st.stage==='ventilating' && st.removed>0);
     root.visible=show;
     if(!show) return;
+    loader.visible=!parkedAfterLastLoad;
 
     // Curls and lift are angles about local Z. Subtract boom pitch to control
     // the bucket's absolute orientation and keep ore cradled through the approach.
@@ -364,24 +339,20 @@ export function createS01Vehicles() {
     boom.rotation.z=lift;
     bucket.rotation.z=curl-lift;
     updateHydraulics();
-    const discharge=cycle.phase==='tip' ? dischargeFractions(t) : {bucket:1,bed:0};
-    const retained=cycle.cargo*discharge.bucket;
+    const pouring=cycle.phase==='tip';
+    const discharge=transfer.update(t,pouring?cycle.cargo:0,st.truck.cargo);
+    const retained=cycle.cargo*(1-discharge.released);
     bucketOre.visible=retained>0;
-    bucketOre.scale.y=retained/bucketCapacity;
-    updateStream(t,cycle.phase==='tip'?cycle.cargo:0,st.truck.cargo);
+    const narrow=.70+.30*Math.sqrt(1-discharge.released);
+    const toe=pouring?smooth(t/.31):0;
+    bucketOre.scale.set(narrow,retained/bucketCapacity,1);
+    bucketOre.position.set(.65+toe*(.60-.51*narrow),-.17,0);
     for(const wheel of loaderWheels) wheel.rotation.z=pose.rollingDistance/.70;
 
     truck.position.set(lerp(LOADER_ROUTE.truckLoadX,layout.passX,st.truck.position),layout.floorY,layout.transferZ);
-    const visualTruckTonnes=st.truck.cargo+cycle.cargo*discharge.bed;
-    truckOre.visible=visualTruckTonnes>0;
-    const payload=clamp(visualTruckTonnes/truckCapacity,0,1);
-    // A part-load starts in the middle; both the base and the crest grow as
-    // buckets accumulate. The three scale factors multiply to the load fraction.
-    const spread=payload**.275;
-    truckOre.scale.set(spread,payload**.45,spread);
-    // The engine books unloading on arrival. Keep the bed low along the haul;
-    // at a full bin the truck holds its ore rather than pouring an unbooked load.
-    bed.rotation.z=st.truck.cargo===0 ? .63*smooth((st.truck.position-.90)/.10) : 0;
+    const loadInBed=passBedTonnes(st,st.truck.cargo+cycle.cargo*discharge.deposited);
+    setTruckOreTonnes(loadInBed,passHeapOffset(st));
+    passDischarge.update(st);
     for(const wheel of truckWheels) wheel.rotation.z=(layout.passX-LOADER_ROUTE.truckLoadX)*st.truck.position/.83;
   }
   return {group:root,update};

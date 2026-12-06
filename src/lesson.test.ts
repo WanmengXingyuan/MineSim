@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { act, initialState, tick, toggleSystem } from './engine';
-import { advanceLessonClock, createMuckingLesson, firstTruckLoaded, nextUnloading } from './lesson';
+import { advanceLessonClock, createMuckingLesson, firstTruckLoaded, nextUnloading, nextTruckUnloading } from './lesson';
+import { createPlaybackClock } from './playbackClock';
 
 it('starts the rehearsal before the first load and keeps each rehearsal independent', () => {
   const lesson = createMuckingLesson();
@@ -40,7 +41,7 @@ it('stops a fast lesson frame at the sixth bucket, then lets ordinary playback c
   const start=act(createMuckingLesson(),'S-01','muck');
   const before=tick(start,44.75);
   expect(firstTruckLoaded(before)).toBe(false);
-  // A 250 ms UI interval at 12× requests three simulated seconds.
+  // A delayed foreground callback can contain several engine steps.
   const snapshot=advanceLessonClock(before,3);
   expect(snapshot.time-start.time).toBe(45);
   expect(firstTruckLoaded(snapshot)).toBe(true);
@@ -53,4 +54,45 @@ it('stops a fast lesson frame at the sixth bucket, then lets ordinary playback c
   expect(firstTruckLoaded(resumed)).toBe(false);
   expect(resumed.stopes[0].truck.position).toBeGreaterThan(0);
   expect(resumed.stopes[0].truck.cargo).toBe(30);
+});
+
+it('locates the parked full truck without bypassing inventory or interlocks, then can find the next bucket',()=>{
+  const start=createMuckingLesson();
+  const arrived=nextTruckUnloading(start);
+  const first=arrived.stopes[0];
+  expect(first.unload).toEqual({phase:'raise',progress:0,load:30});
+  expect(first.truck).toEqual({position:1,cargo:30});
+  expect(first.broken).toBe(570);
+  expect(arrived.bin+arrived.skip.cargo+arrived.surface).toBe(0);
+  const pouring=tick(arrived,4.5);
+  expect(nextTruckUnloading(pouring)).toBe(pouring);
+  const nextBucket=nextUnloading(arrived,false).stopes[0];
+  expect(nextBucket.loader).toEqual({phase:'tip',progress:0,cargo:5});
+  expect(nextBucket.broken).toBe(565);
+  const stopped=toggleSystem(start,'fan');
+  expect(nextTruckUnloading(stopped)).toBe(stopped);
+  let blocked=toggleSystem(start,'hoist');
+  for(let i=0;i<6;i++) blocked=tick(nextTruckUnloading(blocked),8);
+  blocked=nextTruckUnloading(blocked);
+  expect(blocked.bin).toBe(180);
+  expect(blocked.stopes[0].unload).toBeNull();
+  expect(blocked.stopes[0].truck).toEqual({position:1,cargo:30});
+  expect(nextTruckUnloading(blocked)).toBe(blocked);
+});
+
+it('keeps quarter-second engine steps at all playback rates and excludes hidden time',()=>{
+  for(const speed of [1,4,12]) {
+    const clock=createPlaybackClock(speed,0);
+    let elapsed=0;
+    for(let ms=13;ms<=975;ms+=13) {
+      const step=clock.poll(ms);
+      expect([0,.25]).toContain(step);
+      elapsed+=step;
+    }
+    expect(elapsed+clock.poll(1000)).toBe(speed);
+    clock.rebase(60000);
+    expect(clock.poll(60000)).toBe(0);
+    expect(clock.nextDelayMs()).toBe(Math.ceil(250/speed));
+    expect(clock.poll(60250)).toBe(speed/4);
+  }
 });

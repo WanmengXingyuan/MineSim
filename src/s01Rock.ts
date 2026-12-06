@@ -76,7 +76,7 @@ function rockColor(x:number,y:number,z:number) {
   c.lerp(seam,clamp((.27-grain)*1.34,0,.28));
   return c.multiplyScalar(.83+.30*grain);
 }
-export function rockShell(cut:boolean,map:T.Texture) {
+function buildRockGeometry(cut:boolean) {
   const step=.88,nx=77,ny=48,nz=49;
   const origin=new T.Vector3(L.passX-7.2,-4.72,-10.55);
   const vals=new Float32Array(nx*ny*nz);
@@ -141,6 +141,53 @@ export function rockShell(cut:boolean,map:T.Texture) {
   geo.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
   geo.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2));geo.setIndex(triangles);
-  const mesh=new T.Mesh(geo,rockSurface(map));
-  mesh.receiveShadow=true;mesh.castShadow=true;return mesh;
+  return geo;
+}
+
+// The camera can see only part of the indoor shell. Keep the identical triangles,
+// normals and texture coordinates; separate index buffers let Three cull distant drifts.
+function gallerySections(rock:T.BufferGeometry) {
+  const pos=rock.getAttribute('position'),index=rock.getIndex()!;
+  const bins=new Map<number,{indices:number[],bounds:T.Box3}>();
+  const a=new T.Vector3(),b=new T.Vector3(),c=new T.Vector3();
+  for(let i=0;i<index.count;i+=3){
+    const ia=index.getX(i),ib=index.getX(i+1),ic=index.getX(i+2);
+    a.fromBufferAttribute(pos,ia);b.fromBufferAttribute(pos,ib);c.fromBufferAttribute(pos,ic);
+    const x=(a.x+b.x+c.x)/3,y=(a.y+b.y+c.y)/3,z=(a.z+b.z+c.z)/3;
+    const haulSection=x < -26?0:x < -7?1:2;
+    const sector=haulSection*4+Number(y>10)*2+Number(z>=12);
+    let bin=bins.get(sector);
+    if(!bin){bin={indices:[],bounds:new T.Box3()};bins.set(sector,bin);}
+    bin.indices.push(ia,ib,ic);
+    bin.bounds.expandByPoint(a).expandByPoint(b).expandByPoint(c);
+  }
+  return [...bins.values()].map(bin=>({
+    indices:pos.count<=65535?new Uint16Array(bin.indices):new Uint32Array(bin.indices),
+    sphere:bin.bounds.getBoundingSphere(new T.Sphere()),
+  }));
+}
+
+// The density field is deterministic. Retain CPU source data for a return from
+// the atlas or a rehearsal, while each mounted scene owns its disposable GPU buffers.
+const shellCache=new Map<boolean,{rock:T.BufferGeometry,sections:ReturnType<typeof gallerySections>}>();
+export function rockShell(cut:boolean,map:T.Texture){
+  let source=shellCache.get(cut);
+  if(!source){
+    const rock=buildRockGeometry(cut);
+    source={rock,sections:cut?[]:gallerySections(rock)};
+    shellCache.set(cut,source);
+  }
+  const geometry=source.rock.clone(),material=rockSurface(map),group=new T.Group();
+  function add(geo:T.BufferGeometry){
+    const mesh=new T.Mesh(geo,material);
+    mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
+  }
+  if(cut){add(geometry);return group;}
+  for(const part of source.sections){
+    const geo=new T.BufferGeometry();
+    for(const [name,attribute] of Object.entries(geometry.attributes))geo.setAttribute(name,attribute);
+    geo.setIndex(new T.BufferAttribute(part.indices,1));
+    geo.boundingSphere=part.sphere.clone();add(geo);
+  }
+  return group;
 }

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import { initialState } from './engine';
 import type { Stope } from './engine';
-import { dischargeFractions } from './s01Discharge';
+import { receivingHeight } from './s01BedLoad';
 import { LOADER_ROUTE } from './s01Route';
 import { S01_LAYOUT } from './s01Layout';
 import { createS01Vehicles } from './s01Vehicles';
@@ -69,14 +69,20 @@ it('delivers ore inside the bed, above the floor, without discontinuities at boo
   const stream=fleet.group.getObjectByName('卸斗矿流') as T.InstancedMesh;
   const truckHeap=fleet.group.getObjectByName('车厢矿堆')!;
   const transform=new T.Matrix4(), center=new T.Vector3();
-  let samples=0;
-  for(const initial of [0,25]){
+  let samples=0, contacts=0;
+  const extent=new T.Vector3();
+  const bedSurface=truckHeap.children[0] as T.Mesh;
+  for(const [initial,bucket] of [[0,5],[25,5],[12.75,2.25]]){
     st.truck.cargo=initial;
+    let highestLoad=initial;
     for(let i=0;i<=100;i++){
-      const t=i/100; st.loader={phase:'tip',progress:t,cargo:5};
+      const t=i/100; st.loader={phase:'tip',progress:t,cargo:bucket};
       fleet.update(st);
-      const split=dischargeFractions(t);
-      expect(split.bucket+split.airborne+split.bed).toBeCloseTo(1,12);
+      const weights=bedSurface.morphTargetInfluences!;
+      const visibleLoad=weights.reduce((q,w,i)=>q+5*(i+1)*w,0);
+      expect(visibleLoad+.00001).toBeGreaterThanOrEqual(highestLoad);
+      expect(visibleLoad).toBeLessThanOrEqual(initial+bucket+.00001);
+      highestLoad=visibleLoad;
       for(let j=0;j<stream.count;j++){
         stream.getMatrixAt(j,transform); center.setFromMatrixPosition(transform); samples++;
         // Each displayed stone is under .15 m radius. The flat bed floor
@@ -85,14 +91,39 @@ it('delivers ore inside the bed, above the floor, without discontinuities at boo
         expect(Math.abs(center.z-S01_LAYOUT.transferZ)).toBeLessThan(1.12-.15);
         expect(center.x-LOADER_ROUTE.truckLoadX).toBeGreaterThan(-1.15+.15);
         expect(center.x-LOADER_ROUTE.truckLoadX).toBeLessThan(2.56-.15);
-        expect(center.y).toBeGreaterThan(1.56+.15);
+        extent.setFromMatrixScale(transform);
+        const gap=center.y-extent.x-receivingHeight(center.x,center.z,visibleLoad);
+        expect(gap).toBeGreaterThan(-.003);
+        if(Math.abs(gap)<.008)contacts++;
       }
     }
-    const before=truckHeap.scale.clone();
-    st.loader={phase:'return',progress:0,cargo:0}; st.truck.cargo=initial+5;
+    const before=[...bedSurface.morphTargetInfluences!];
+    st.loader={phase:'return',progress:0,cargo:0}; st.truck.cargo=initial+bucket;
     fleet.update(st);
     expect(stream.count).toBe(0);
-    expect(truckHeap.scale.equals(before)).toBe(true);
+    expect(bedSurface.morphTargetInfluences).toEqual(before);
   }
   expect(samples).toBeGreaterThan(100);
+  expect(contacts).toBeGreaterThan(24);
+});
+
+it('matches the receiving height to the rendered load sampled from above',()=>{
+  const fleet=createS01Vehicles(),st=initialState().stopes[0];
+  st.stage='ready';
+  const surface=fleet.group.getObjectByName('车厢矿堆')!.children[0] as T.Mesh;
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  for(const load of [3.25,8,17.75,30]){
+    st.truck.cargo=load;
+    fleet.update(st);fleet.group.updateMatrixWorld(true);
+    for(let lane=-2;lane<=2;lane++)for(let station=-3;station<=3;station++){
+      const x=LOADER_ROUTE.truckLoadX+.48+station*.24,z=S01_LAYOUT.transferZ+lane*.21;
+      ray.set(new T.Vector3(x,8,z),down);
+      const hit=ray.intersectObject(surface,false)[0];
+      const support=receivingHeight(x,z,load);
+      // The sampler follows the solid surface under each decorative crest clast.
+      expect(hit).toBeDefined();
+      expect(hit.point.y).toBeGreaterThan(support-.008);
+      expect(hit.point.y).toBeLessThan(support+.09);
+    }
+  }
 });

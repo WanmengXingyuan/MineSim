@@ -13,7 +13,7 @@ function enamelSign(text:string,sub:string){
   ctx.font='33px "Microsoft YaHei",sans-serif';ctx.fillStyle='#c6cbc3';ctx.fillText(sub,45,149);
   const texture=new T.CanvasTexture(c);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4;return texture;
 }
-export function addServices(parent:T.Group,rock:T.Texture){
+export function addServices(parent:T.Group,rock:T.Texture,id:string,level:number){
   const mat=(hex:number,r=.78,m=.1)=>new T.MeshStandardMaterial({color:hex,roughness:r,metalness:m});
   const steel=mat(0x526169,.62,.55), cable=mat(0x292c30), duct=mat(0x65777d,.68,.42);
   const curb=mat(0x7b796a),warning=mat(0xdfad55),rims=mat(0x394750);
@@ -141,9 +141,9 @@ export function addServices(parent:T.Group,rock:T.Texture){
     const m=new T.Mesh(new T.PlaneGeometry(width,width*.375),new T.MeshStandardMaterial({map:enamelSign(text,sub),roughness:.64,metalness:.24,side:T.DoubleSide}));
     m.position.set(x,y,z);m.rotation.y=yaw;parent.add(m);
   }
-  sign('S-01','出矿点',-2.87,2.05,5.3,Math.PI/2,1.8);
-  sign('−240','运输中段',-11.2,2.3,L.transferZ-3.53,0,2.65);
-  sign('卸矿硐室','S-01   井口防坠',TIP.x-3.99,2.60,TIP.edgeZ-1.60,Math.PI/2,2.43);
+  sign(id,'出矿点',-2.87,2.05,5.3,Math.PI/2,1.8);
+  sign(String(level),'运输中段',-11.2,2.3,L.transferZ-3.53,0,2.65);
+  sign('卸矿硐室',id+'   井口防坠',TIP.x-3.99,2.60,TIP.edgeZ-1.60,Math.PI/2,2.43);
   // The blast-rock toe is modelled separately in createContents. These smaller chips
   // collect on road shoulders and sit partially embedded in the dressed surface.
   const shoulderMaterial=new T.MeshStandardMaterial({map:rock,roughness:.96});

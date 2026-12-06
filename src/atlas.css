@@ -27,7 +27,7 @@
 .s01a-leader {fill:none;stroke:#a6babd;stroke-width:1.2;stroke-linejoin:round}
 .s01a-foot {margin:0;padding:10px 17px 14px;font-size:13px;line-height:1.65;color:#a7bbc1;text-wrap:pretty}
 @container(min-width:840px){
-  .s01a-pair:not([data-plate="tip"]){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .s01a-pair:is([data-plate="plan"],[data-plate="section"]){grid-template-columns:repeat(2,minmax(0,1fr))}
   .s01a-pair[data-plate] .s01a-plan,.s01a-pair[data-plate] .s01a-section{display:flex}
 }
 @container(max-width:440px){
@@ -36,3 +36,5 @@
   .s01a-paper .s01a-note {font-size:19px}
   .s01a-foot {font-size:12px}
 }
+.s01a-tabs{max-width:calc(100% - 20px);flex-wrap:wrap}
+@container(max-width:440px){.s01a-tabs{margin-inline:8px}.s01a-tabs button{padding:6px 7px}}

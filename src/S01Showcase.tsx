@@ -1,26 +1,29 @@
+import { stopeStatus } from './stopeStatus';
 import {useEffect,useRef,useState} from 'react';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import type {State,Stope} from './engine';
-import {breakerSeconds,jobBlocked,lastTruckReturning,mine,previewTruckDischarge,stageLabels} from './engine';
+import {breakerSeconds,productionProgress,jobBlocked,lastTruckReturning,mine,previewTruckDischarge} from './engine';
 import {S01_LAYOUT as L,TIP} from './s01Layout';
 import {createS01Vehicles} from './s01Vehicles';
 import {createContents} from './s01Contents';
-import {rockShell,stoneTexture} from './s01Rock';
+import {rockShell,stoneTexture,sectionAt} from './s01Rock';
 import {addServices} from './s01Services';
-import {createProcessEquipment} from './s01Process';
+import {createProcessEquipment,workFocus,workShot,longitudinalShot,type WorkShot} from './s01Process';
+import type {Exposure} from './productionBody';
+import {stopeGeology} from './geology';
 import {createRockBreaker} from './s01Breaker';
 import S01Atlas from './S01Atlas';
 import {batchGalleryFixtures,frameBudget,manageGalleryLights} from './s01RenderBudget';
 import './s01Showcase.css';
 
 type CameraMode='cutaway'|'inside';
-type Station='drawpoint'|'bay'|'loading'|'pass'|'breaker';
-type Props={state:State;cameraMode:CameraMode;reset:number;running:boolean;speed:number;rehearsal:boolean;passRequest:number;breakerRequest?:number;economy:boolean};
+type Station='workface'|'panels'|'drawpoint'|'bay'|'loading'|'pass'|'breaker';
+type Props={selected?:string;workRequest?:number;state:State;cameraMode:CameraMode;reset:number;running:boolean;speed:number;rehearsal:boolean;passRequest:number;breakerRequest?:number;economy:boolean};
 type Walk='forward'|'back'|'left'|'right'|'turnLeft'|'turnRight';
 const directions:Record<string,Walk>={KeyW:'forward',ArrowUp:'forward',KeyS:'back',ArrowDown:'back',KeyA:'left',ArrowLeft:'turnLeft',KeyD:'right',ArrowRight:'turnRight',KeyQ:'turnLeft',KeyE:'turnRight'};
 const clamp=T.MathUtils.clamp;
-const fixedStation=(station:Station)=>station==='loading'||station==='pass'||station==='breaker';
+const fixedStation=(station:Station)=>station==='workface'||station==='panels'||station==='loading'||station==='pass'||station==='breaker';
 function stationFov(location:Station,aspect:number){
   if(location==='loading')return aspect<1.55?66:47;
   if(location==='pass')return aspect<1?85:78;
@@ -69,14 +72,18 @@ function destroyScene(scene:T.Scene,renderer:T.WebGLRenderer){
 }
 export default function S01Showcase(props:Props){
   const [failed,setFailed]=useState(false);
-  const [station,setStationLabel]=useState<Station>(props.breakerRequest?'breaker':props.passRequest>0?'pass':props.rehearsal?'loading':'drawpoint');
+  const selected=props.selected??'S-01',profile=stopeGeology(selected);
+  const stope=props.state.stopes.find(st=>st.id===selected)!;
+  const [station,setStationLabel]=useState<Station>(props.workRequest?'workface':props.breakerRequest?'breaker':props.passRequest>0?'pass':props.rehearsal&&stope.stage==='ready'?'loading':'workface');
   const fixedView=fixedStation(station);
   const stationRef=useRef(station);
   const mount=useRef<HTMLDivElement>(null),live=useRef(props);live.current=props;
+  const sectionLabel=useRef<HTMLSpanElement>(null);
+  const upperLabel=useRef<HTMLSpanElement>(null);
   const drawLabel=useRef<HTMLSpanElement>(null),haulLabel=useRef<HTMLSpanElement>(null);
   const held=useRef(new Set<Walk>());
   const tools=useRef<{reset:()=>void;station:(location:Station)=>void;wake:()=>void}|null>(null);
-  const stope=props.state.stopes.find(st=>st.id==='S-01')!;
+  const shot=workShot(stope);
   useEffect(()=>{
     const host=mount.current;
     if(!host||failed)return;
@@ -84,10 +91,11 @@ export default function S01Showcase(props:Props){
     try{renderer=new T.WebGLRenderer({antialias:true,alpha:false,powerPreference:'high-performance'});}
     catch{setFailed(true);return;}
     const canvas=renderer.domElement;
-    canvas.tabIndex=0;canvas.setAttribute('aria-label','S-01 地下作业空间，剖视可旋转缩放，井下可使用方向键行走并拖动观察');
+    canvas.tabIndex=0;canvas.setAttribute('aria-label',selected+' 地下作业空间，剖视可旋转缩放，井下可使用方向键行走并拖动观察');
     host.appendChild(canvas);
     const resolution=frameBudget(renderer);
     renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.21;
+    renderer.localClippingEnabled=true;
     renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFSoftShadowMap;
     renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=true;
     const scene=new T.Scene();
@@ -120,20 +128,20 @@ export default function S01Showcase(props:Props){
     taskLight.shadow.normalBias=.018;
     taskLight.shadow.bias=-.0003;
     bayLamp.add(taskLight,taskLight.target);
-    const map=stoneTexture(),common=new T.Group();scene.add(common);addServices(common,map);
+    const map=stoneTexture(),common=new T.Group();scene.add(common);addServices(common,map,selected,profile.level);
     batchGalleryFixtures(common);
     const updateLights=manageGalleryLights(common);
     const fleet=createS01Vehicles();common.add(fleet.group);
     const breaker=createRockBreaker();common.add(breaker.group);
-    const process=createProcessEquipment();common.add(process.group);
-    const assemblies=new Map<CameraMode,{group:T.Group;contents:ReturnType<typeof createContents>}>();
-    function assembly(mode:CameraMode){
-      let part=assemblies.get(mode);
+    const process=createProcessEquipment(profile,map);scene.add(process.group);
+    const assemblies=new Map<Exposure,{group:T.Group;contents:ReturnType<typeof createContents>}>();
+    function assembly(exposure:Exposure){
+      let part=assemblies.get(exposure);
       if(!part){
-        const group=new T.Group(),cut=mode==='cutaway';
-        group.add(rockShell(cut,map));
-        const contents=createContents(map,cut);group.add(contents.group);scene.add(group);
-        part={group,contents};assemblies.set(mode,part);
+        const group=new T.Group(),cut=exposure==='longitudinal'?'longitudinal':exposure==='transverse';
+        group.add(rockShell(cut,map,profile.wallColor));
+        const contents=createContents(map,exposure,profile);group.add(contents.group);scene.add(group);
+        part={group,contents};assemblies.set(exposure,part);
       }
       return part;
     }
@@ -141,6 +149,21 @@ export default function S01Showcase(props:Props){
     backplate.position.y=-14;backplate.rotation.x=-Math.PI/2;backplate.receiveShadow=true;scene.add(backplate);
     let mode:CameraMode|null=null,yaw=0,pitch=0,drag:number|null=null,mx=0,my=0;
     const eye=new T.Vector3();
+    let lastFocus:WorkShot|null=null;
+    const lastEye=new T.Vector3();
+    let exposure:Exposure|null=null;
+    function focusWork(st:Stope,shot:WorkShot,reset=false){
+      const focus=workFocus(st,shot);
+      if(reset||shot!==lastFocus){
+        const [x,y,z]=focus.eye,[ax,ay,az]=focus.at;
+        eye.set(x,y,z);yaw=Math.atan2(ax-x,z-az);pitch=Math.atan2(ay-y,Math.hypot(ax-x,az-z));
+        camera.fov=camera.aspect<.85?Math.min(80,focus.fov/camera.aspect):focus.fov;
+        camera.zoom=1;camera.updateProjectionMatrix();
+      }else if(shot==='heading'||shot==='slot'){
+        eye.x+=focus.eye[0]-lastEye.x;eye.y+=focus.eye[1]-lastEye.y;eye.z+=focus.eye[2]-lastEye.z;
+      }
+      lastFocus=shot;lastEye.set(focus.eye[0],focus.eye[1],focus.eye[2]);
+    }
     let frame=0,last=0,tracked=false,inView=true,disposed=false,continuous=false;
     let shadowDirty=true,lastShadow=-Infinity,economy=false;
     function wake(){
@@ -151,7 +174,11 @@ export default function S01Showcase(props:Props){
       setStationLabel(location);
       camera.fov=stationFov(location,camera.aspect);camera.zoom=1;
       camera.updateProjectionMatrix();
-      if (location==='loading'){
+      lastFocus=null;
+      if(location==='workface'||location==='panels'){
+        const st=live.current.state.stopes.find(s=>s.id===selected)!;
+        focusWork(st,location==='panels'?'recovery':workShot(st),true);
+      }else if (location==='loading'){
         // Elevated side view in the flared bay, looking across the rear sill.
         eye.set(4.35,3.26,17.30);
         yaw=Math.atan2(-.95-eye.x,eye.z-L.transferZ);
@@ -187,8 +214,7 @@ export default function S01Showcase(props:Props){
     tools.current={reset:resetCamera,station:setStation,wake};
     function setMode(next:CameraMode){
       const indoor=next==='inside';
-      assemblies.forEach(a=>{a.group.visible=false;});
-      assembly(next).group.visible=true;orbit.enabled=!indoor;
+      orbit.enabled=!indoor;
       camera.fov=indoor?71:35;camera.zoom=1;camera.near=indoor?.06:.32;camera.updateProjectionMatrix();
       scene.background=new T.Color(indoor?0x20292d:0x28343a);
       scene.fog=indoor?new T.FogExp2(0x272a2c,.015):new T.Fog(0x28343a,96,185);
@@ -200,7 +226,11 @@ export default function S01Showcase(props:Props){
     const resize=new ResizeObserver(()=>{
       const w=host.clientWidth,h=host.clientHeight;if(w<1||h<1)return;
       resolution.resize(w,h);camera.aspect=w/h;
-      if(mode==='inside')camera.fov=stationFov(stationRef.current,camera.aspect);
+      if(mode==='inside'){
+        const station=stationRef.current;
+        if(station==='workface'||station==='panels')setStation(station);
+        else camera.fov=stationFov(station,camera.aspect);
+      }
       camera.updateProjectionMatrix();wake();
       if(mode==='cutaway')resetCamera();
     });
@@ -281,7 +311,20 @@ export default function S01Showcase(props:Props){
         renderer.shadowMap.enabled=sun.castShadow=taskLight.castShadow=!economy;
         shadowDirty=true;
       }
-      const st=p.state.stopes.find(s=>s.id==='S-01')!;
+      const st=p.state.stopes.find(s=>s.id===selected)!;
+      const station=stationRef.current,shot=station==='panels'?'recovery':workShot(st);
+      const workView=mode==='inside'&&(station==='workface'||station==='panels');
+      const nextExposure:Exposure=mode==='cutaway'?'transverse':workView&&longitudinalShot(shot)?'longitudinal':'interior';
+      const exposureChanged=exposure!==nextExposure;
+      if(exposureChanged||modeChanged){
+        exposure=nextExposure;assemblies.forEach(a=>a.group.visible=false);assembly(nextExposure).group.visible=true;
+        const interior=nextExposure==='interior';
+        common.visible=nextExposure!=='longitudinal';bayLamp.visible=interior;
+        ambient.intensity=interior?1.21:1.75;sun.visible=rim.visible=backplate.visible=!interior;
+        scene.background=new T.Color(interior?0x20292d:0x233038);
+        scene.fog=interior?new T.FogExp2(0x272a2c,.014):new T.Fog(0x233038,90,185);
+        shadowDirty=true;
+      }
       const newSnapshot=previousState!==p.state;
       if(newSnapshot||previousSpeed!==p.speed||previousRunning!==p.running){
         snapshotAt=now;previousState=p.state;previousRunning=p.running;previousSpeed=p.speed;
@@ -291,9 +334,16 @@ export default function S01Showcase(props:Props){
       const cycleSeconds=phase==='positioning'||phase==='breaking'||phase==='retracting'?breakerSeconds[phase]:0;
       const movingBreaker=Boolean(cycleSeconds&&p.running&&p.state.systems.fan&&p.state.water<mine.simulation.waterLimit);
       const poseTime=clamp((now-snapshotAt)*p.speed/1000,0,.25);
-      if(newSnapshot||modeChanged){
-        assembly(p.cameraMode).contents.update(st);
-        process.update(st,p.state);
+      const job=st.job?.kind,workRunning=p.running&&!jobBlocked(p.state,st);
+      const duration=job==='prepare'?mine.simulation.prepareDuration:job==='cut'?mine.simulation.cutDuration:
+        job==='drill'?mine.simulation.drillDuration:job==='fill'?mine.simulation.fillDuration:0;
+      const animateWork=workRunning&&(duration>0||st.stage==='ventilating');
+      const drawing=animateWork&&duration>0&&st.job
+        ?{...st,job:{...st.job,progress:Math.min(100,st.job.progress+poseTime*100/duration)}}:st;
+      if(workView)focusWork(drawing,shot);
+      if(newSnapshot||modeChanged||exposureChanged||animateWork){
+        assembly(nextExposure).contents.update(drawing);
+        process.update(drawing,p.state,p.state.time+(animateWork?poseTime:0),nextExposure==='longitudinal');
         shadowDirty=true;
       }
       if(newSnapshot||modeChanged||movingFleet||movingBreaker||tracked!==movingFleet){
@@ -307,15 +357,33 @@ export default function S01Showcase(props:Props){
       const orbitMoved=mode==='cutaway'&&orbit.update();
       updateLights(camera,mode==='inside',economy);
       if(continuous)resolution.sample(now);else resolution.restart();
-      const shadowDue=(shadowDirty||movingFleet||movingBreaker)&&(now-lastShadow>=110 || !(movingFleet||movingBreaker) || modeChanged);
+      const shadowDue=(shadowDirty||movingFleet||movingBreaker)&&(now-lastShadow>=110 || !(movingFleet||movingBreaker||animateWork) || modeChanged);
       if(shadowDue&&!economy){renderer.shadowMap.needsUpdate=true;lastShadow=now;shadowDirty=false;}
       last=now;renderer.render(scene,camera);
+      const openSection=nextExposure==='longitudinal'&&shot!=='rig';
+      if(upperLabel.current){
+        if(openSection)placeLabel(upperLabel.current,9.1,L.upperY+.35,L.upperOreZ+.17);
+        else upperLabel.current.style.visibility='hidden';
+      }
+      if(sectionLabel.current){
+        if(openSection){
+          const status=productionProgress(drawing);
+          const y=shot==='paste'?Math.max(.2,30.35*status.fill):shot==='slot'?Math.max(1,30.35*status.cut):14.4;
+          const section=sectionAt(y);
+          const x=shot==='paste'?2.15:shot==='slot'?-section.rx*.79:section.rx*[-.43,.14,.70][status.panel-1];
+          const name=shot==='paste'?(status.fill>0?'充填面 '+Math.round(status.fill*100)+'%':'采空区'):
+            shot==='slot'?(status.cut>0?'切割空间':'待形成切割空间'):
+            '第 '+status.panel+' 回采分区'+(status.released>=status.panel?' · 采空':' · 原位');
+          if(sectionLabel.current.textContent!==name)sectionLabel.current.textContent=name;
+          placeLabel(sectionLabel.current,x,y,section.z+.26);
+        }else sectionLabel.current.style.visibility='hidden';
+      }
       if(mode==='cutaway'){
         const a=placeLabel(drawLabel.current,0,.8,L.drawZ+1.5);
         const b=placeLabel(haulLabel.current,TIP.x,TIP.grizzlyY,(TIP.edgeZ+TIP.farZ)/2);
         if(a!==undefined&&b!==undefined&&Math.abs(a-b)<92&&haulLabel.current)haulLabel.current.style.visibility='hidden';
       }
-      continuous=Boolean(movingFleet||movingBreaker||held.current.size||orbitMoved);
+      continuous=Boolean(movingFleet||movingBreaker||animateWork||held.current.size||orbitMoved);
       if(continuous)wake();
     }
     wake();
@@ -331,20 +399,23 @@ export default function S01Showcase(props:Props){
       canvas.removeEventListener('blur',blur);window.removeEventListener('blur',blur);canvas.removeEventListener('webglcontextlost',lost);
       destroyScene(scene,renderer);
     };
-  },[failed]);
+  },[failed,selected]);
   useEffect(()=>{tools.current?.reset();},[props.reset]);
   useEffect(()=>{if(props.passRequest) tools.current?.station(props.passRequest>0?'pass':'loading');},[props.passRequest]);
   useEffect(()=>{if(props.breakerRequest) tools.current?.station('breaker');},[props.breakerRequest]);
+  useEffect(()=>{if(props.workRequest)tools.current?.station('workface');},[props.workRequest]);
   useEffect(()=>{tools.current?.wake();},[props.state,props.cameraMode,props.speed,props.running,props.economy]);
-  if(failed)return <div className="s01-error"><p role="status">三维绘图不可用，已切换到同一采场的工程图。</p><S01Atlas state={props.state}/></div>;
+  if(failed)return <div className="s01-error"><p role="status">三维绘图不可用，已切换到同一采场的工程图。</p><S01Atlas state={props.state} selected={selected}/></div>;
   return <div className="s01-showcase">
     <div className="s01-canvas" ref={mount}/>
+    <span className="s01-map-label s01-work-label" ref={sectionLabel}/>
+    <span className="s01-map-label s01-upper-label" ref={upperLabel}>上分段凿岩巷 · {profile.upperLevel} m</span>
     {props.cameraMode==='cutaway'&&<><span className="s01-map-label" ref={drawLabel}>出矿点</span><span className="s01-map-label" ref={haulLabel}>溜井受矿口</span></>}
-    <div className="s01-caption"><strong>S-01 <span>−240 m</span></strong><small>{stageLabels[stope.stage]} · {props.running?'模拟运行中':'模拟已暂停'}</small></div>
+    <div className="s01-caption"><strong>{selected} <span>{profile.level} m · {profile.veinName}{profile.sector}</span></strong><small>{station==='panels'?'沿走向纵剖':props.cameraMode==='inside'&&station==='workface'?({heading:'采准掌子面',slot:'切割空间 · 纵剖',rig:'上分段凿岩巷',recovery:'回采单元 · 纵剖',air:'通风检查点',draw:'底部出矿点',paste:'采空区充填 · 纵剖'}[shot]):stopeStatus(props.state,stope)} · {props.running?'模拟运行中':'模拟已暂停'}</small></div>
     {props.cameraMode==='inside'?<div className="s01-inside-controls">
-      <div className="s01-stations" role="group" aria-label="巷内观察位置">{(['drawpoint','bay','loading','pass','breaker'] as const).map(id=>
+      <div className="s01-stations" role="group" aria-label="巷内观察位置">{(['workface','panels','drawpoint','bay','loading','pass','breaker'] as const).map(id=>
         <button type="button" key={id} aria-pressed={station===id} onClick={()=>tools.current?.station(id)}>
-          {{drawpoint:'出矿点',bay:'装车湾',loading:'装载近景',pass:'溜井卸矿',breaker:'格上破碎'}[id]}</button>)}</div>
+          {{workface:'工序近景',panels:'回采纵剖',drawpoint:'出矿点',bay:'装车湾',loading:'装载近景',pass:'溜井卸矿',breaker:'格上破碎'}[id]}</button>)}</div>
       <span>{fixedView?'拖动环视 · 滚轮变焦':'拖动环视 · WASD 行走 · ← → 转身'}</span>
       {!fixedView&&<div className="s01-walk">{([['left','左移'],['forward','前进'],['back','后退'],['right','右移']] as const).map(([dir,label])=>
         <button key={dir} type="button" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);held.current.add(dir);tools.current?.wake();}} onPointerUp={()=>held.current.delete(dir)} onPointerCancel={()=>held.current.delete(dir)} onLostPointerCapture={()=>held.current.delete(dir)} aria-label={label}>{label}</button>)}</div>}

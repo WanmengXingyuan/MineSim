@@ -3,9 +3,15 @@ import {act,blockReason,clearance,initialState,lastTruckReturning,mine,parseSave
 import type {State} from './engine';
 import {throughGrateFraction} from './truckDumpMotion';
 const id='S-01';
-function drilled(){let s=initialState();s=tick(act(s,id,'prepare'),13);return tick(act(s,id,'drill'),15);}
+function drilled(){let s=initialState();s=tick(act(s,id,'prepare'),13);s=tick(act(s,id,'cut'),10);return tick(act(s,id,'drill'),15);}
 function blasted(){return act(clearance(drilled(),id,true),id,'blast');}
-function ready(){return act(tick(blasted(),12),id,'inspect');}
+// A historical v6 stope already had all 600 t broken in one release. Preserve the
+// existing haulage/stopped-equipment regression fixtures against that migrated state.
+function ready(){
+  const s=act(tick(blasted(),12),id,'inspect');
+  s.stopes[0].solid=0;s.stopes[0].broken=600;
+  return parseSave({...s,version:6});
+}
 function mass(s:State) {
   return s.stopes.reduce((n,st) => n + st.solid + st.broken + st.loader.cargo + st.truck.cargo, 0)
     + s.grizzly.oversize + passInventory(s) + s.bin + s.skip.cargo + s.surface;
@@ -19,7 +25,14 @@ function finishTransport(state: State) {
   for(let t=0;t<timeout;t+=60) s=tick(s,60);
   return s;
 }
-function cycle(s:State,id:string){s=tick(act(s,id,'prepare'),13);s=tick(act(s,id,'drill'),15);s=act(clearance(s,id,true),id,'blast');s=act(tick(s,12),id,'inspect');s=finishTransport(act(s,id,'muck'));s=tick(act(s,id,'fill'),15);s=tick(s,25);return act(s,id,'accept');}
+function cycle(s:State,id:string){
+  s=tick(act(s,id,'prepare'),13);s=tick(act(s,id,'cut'),10);
+  for(let i=0;i<mine.simulation.panelsPerStope;i++){
+    s=tick(act(s,id,'drill'),15);s=act(clearance(s,id,true),id,'blast');
+    s=act(tick(s,12),id,'inspect');s=finishTransport(act(s,id,'muck'));
+  }
+  s=tick(act(s,id,'fill'),15);s=tick(s,25);return act(s,id,'accept');
+}
 function firstArrivalWithHoistOff() {
   let s=toggleSystem(act(ready(),id,'muck'),'hoist');
   for(let i=0;i<400&&!s.stopes[0].unload;i++) s=tick(s,.25);
@@ -28,7 +41,7 @@ function firstArrivalWithHoistOff() {
 }
 describe('engineering teaching state machine',()=>{
   it('rejects out-of-order actions and locked stopes',()=>{const s=act(initialState(),id,'blast');expect(s.stopes[0].stage).toBe('planned');expect(blockReason(s,'S-02','prepare')).toContain('S-01');});
-  it('requires clearance before blasting, preserving mass through the blast',()=>{const d=drilled();expect(blockReason(d,id,'blast')).toContain('撤人');const s=blasted();expect(s.stopes[0].solid).toBe(0);expect(s.stopes[0].broken).toBe(600);expect(mass(s)).toBe(3600);});
+  it('requires clearance before recovering only the current panel, preserving mass',()=>{const d=drilled();expect(blockReason(d,id,'blast')).toContain('撤人');const s=blasted();expect(s.stopes[0].solid).toBe(400);expect(s.stopes[0].broken).toBe(200);expect(mass(s)).toBe(3600);});
   it('never automatically grants re-entry after elapsed time',()=>{let s=blasted();expect(blockReason(s,id,'inspect')).toContain('污染');s=tick(s,20);expect(s.stopes[0].stage).toBe('ventilating');expect(s.stopes[0].inspected).toBe(false);expect(act(s,id,'inspect').stopes[0].stage).toBe('ready');});
   it('does not clear contamination with fan off',()=>{const s=tick(toggleSystem(blasted(),'fan'),30);expect(s.stopes[0].contaminant).toBe(100);expect(blockReason(s,id,'inspect')).toContain('通风');});
   it('revokes re-entry and cancels mucking after ventilation loss',()=>{let s=tick(act(ready(),id,'muck'),2);const removed=s.stopes[0].removed;s=toggleSystem(s,'fan');s=tick(s,10);expect(s.stopes[0].stage).toBe('ventilating');expect(s.stopes[0].inspected).toBe(false);expect(s.stopes[0].removed).toBe(removed);s=toggleSystem(s,'fan');expect(blockReason(s,id,'muck')).not.toBeNull();s=act(s,id,'inspect');expect(blockReason(s,id,'muck')).toBeNull();});
@@ -192,7 +205,7 @@ describe('engineering teaching state machine',()=>{
     const {grizzly:_grizzly,pass:_pass,...v4}=half;
     const old={...v4,version:4,bin:15};
     const restored=parseSave(old);
-    expect(restored.version).toBe(6);
+    expect(restored.version).toBe(7);
     expect(restored.pass).toEqual({settled:0,transit:[]});
     expect(restored.stopes[0].truck.cargo).toBe(15);
     expect(restored.bin).toBe(15);

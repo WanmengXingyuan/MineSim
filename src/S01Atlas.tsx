@@ -1,6 +1,8 @@
+import { stopeStatus } from './stopeStatus';
 import { useId, useState } from 'react';
 import type { ReactNode } from 'react';
-import { mine, passInventory, stageLabels, type State } from './engine';
+import { mine, passInventory, productionProgress, type State } from './engine';
+import { stopeGeology } from './geology';
 import { BREAKER, S01_LAYOUT as g, TIP } from './s01Layout';
 import { LOADER_ROUTE, loaderPose } from './s01Route';
 import { truckRoutePose } from './s01TruckRoute';
@@ -10,7 +12,7 @@ import { breakerStatus } from './breakerLabels';
 import './atlas.css';
 
 type Stope = State['stopes'][number];
-type Plate = 'plan' | 'section' | 'tip';
+type Plate = 'work' | 'plan' | 'section' | 'tip';
 const tone = { lhd: '#71dfc8', truck: '#f3bc79', ink: '#c8dadd', stone: '#41616b' };
 
 function Stamp({x,y,text,side='start'}:{x:number;y:number;text:string;side?:'start'|'end'|'middle'}) {
@@ -51,8 +53,13 @@ function Arrow({x,y,rotation,color}:{x:number;y:number;rotation:number;color:str
   return <path transform={`translate(${x} ${y}) rotate(${rotation})`} d="m-5-4 8 4-8 4" fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"/>;
 }
 
+const scale=5.2, xp=(x:number)=>355+x*scale, zp=(z:number)=>61+(z-g.drawZ)*scale;
+const fullRoute=Array.from({length:120},(_,i)=>{
+  const p=truckRoutePose(i/119);
+  return xp(p.x).toFixed(2)+','+zp(p.z).toFixed(2);
+}).join(' ');
+
 function PlanDrawing({st,grizzly}:{st:Stope;grizzly:State['grizzly']}) {
-  const scale=5.2, xp=(x:number)=>355+x*scale, zp=(z:number)=>61+(z-g.drawZ)*scale;
   const x=xp(0), y=zp(g.drawZ), z=zp(g.transferZ), pass=xp(TIP.x);
   const halfCross=g.crosscutWidth/2, nearRail=g.transferZ-g.haulWidth/2, farRail=g.transferZ+g.haulWidth/2;
   // The 3D union of main drift, crosscut, and flared bay has one external floor outline.
@@ -67,14 +74,11 @@ function PlanDrawing({st,grizzly}:{st:Stope;grizzly:State['grizzly']}) {
   const handover=xp(truckLoadX+1.3);
   const carryRoute=`M ${x} ${zp(faceZ)} V ${zp(turnStart)} A ${turnRadius*scale} ${(g.transferZ-turnStart)*scale} 0 0 0 ${xp(turnRadius)} ${z} H ${xp(tipX)}`;
   const active=st.stage==='ready'||st.loader.cargo>0||st.truck.cargo>0||(st.stage==='ventilating'&&st.removed>0);
+  const prepared=productionProgress(st).prep;
   const loader=loaderPose(st.loader.phase, st.loader.progress);
   // SVG +Y points toward exhibit +Z. The marker's nose initially points up the sheet.
   const markerAngle = 90 - loader.heading * 180 / Math.PI;
   const truck=truckRoutePose(st.truck.position,!st.truck.cargo&&!st.unload);
-  const fullRoute=Array.from({length:120},(_,i)=>{
-    const p=truckRoutePose(i/119);
-    return xp(p.x).toFixed(2)+','+zp(p.z).toFixed(2);
-  }).join(' ');
   return <Paper title="出矿中段运输平面" summary="俯视，正X向右，正Z向下。铲运机从出矿点沿穿脉巷向下盘交接处行驶。运输车沿走向向负X侧的溜井口运矿。">
     {id=><>
       <Stamp x={19} y={24} text="俯视   +X 向右 · +Z 向下"/>
@@ -82,9 +86,13 @@ function PlanDrawing({st,grizzly}:{st:Stope;grizzly:State['grizzly']}) {
       <polygon points={floorOutline} fill={tone.stone} stroke="#8b9fa6" strokeWidth="2" strokeLinejoin="round"/>
       <path d={`M ${x} ${y-39} V ${z+45}`} fill="none" stroke="#c1cfd0" strokeDasharray="10 4 2 4" opacity=".6"/>
       {[y-39,z+45].map((yy,i)=><g key={i}><path d={`M ${x-21} ${yy} h17 m-5 -4 5 4 -5 4`} stroke="#d9e2e0" fill="none"/><text x={x-24} y={yy+4} textAnchor="end" className="s01a-small">A{i===1?'′':''}</text></g>)}
-      <path d={carryRoute} stroke={tone.lhd} strokeDasharray="6 5" fill="none" strokeWidth="2"/>
+      <path d={carryRoute} stroke={tone.lhd} strokeDasharray="6 5" fill="none" strokeWidth="2" opacity={prepared<1?.3:1}/>
       <polyline points={fullRoute} stroke={tone.truck} strokeDasharray="7 5" fill="none" strokeWidth="2"/>
       <Arrow x={x} y={(z+y)/2} rotation={90} color={tone.lhd}/><Arrow x={(x+pass)/2} y={z} rotation={180} color={tone.truck}/>
+      {prepared<1&&<g>
+        <rect x={x-halfCross*scale+1} y={y} width={halfCross*scale*2-2} height={(zp(bayLip)-y)*(1-prepared)} fill="#233039" stroke="#7e7566" strokeDasharray="3 3"/>
+        <path d={`M ${x-halfCross*scale} ${y+(zp(bayLip)-y)*(1-prepared)} h${halfCross*scale*2}`} stroke="#e4b174" strokeWidth="3"/>
+      </g>}
       <Station x={x} y={y}/><Station x={handover} y={z}/>
       <rect x={xp(TIP.x-TIP.halfWidth)} y={zp(TIP.edgeZ)} width={2*scale*TIP.halfWidth} height={scale*(TIP.farZ-TIP.edgeZ)} fill="#09181e" stroke="#c4aba0"/>
       {Array.from({length:9},(_,i)=><line key={i} x1={xp(TIP.x+TIP.firstBarX+i*TIP.barPitch)} x2={xp(TIP.x+TIP.firstBarX+i*TIP.barPitch)} y1={zp(TIP.edgeZ)} y2={zp(TIP.farZ)} stroke="#9eacaa" strokeWidth=".9"/>)}
@@ -116,28 +124,29 @@ function SectionDrawing({st}:{st:Stope}) {
   // +Z is screen-right for an observer at negative X, looking along strike toward +X.
   const scale=7, zp=(z:number)=>185+z*scale, yp=(y:number)=>251-(y-g.floorY)*scale;
   const floor=yp(g.floorY), top=yp(g.upperY), centre=zp(g.upperOreZ), draw=zp(g.drawZ), wall=zp(g.transferZ);
-  const span=top-floor, halfWidth=5*scale;
+  const geo=stopeGeology(st.id), production=productionProgress(st);
+  const span=top-floor, halfWidth=5*scale*geo.widthFactor;
   const cavity=`M ${draw} ${floor} L ${draw-halfWidth} ${floor+span*.26} L ${centre-halfWidth} ${top} H ${centre+halfWidth} L ${draw+halfWidth} ${floor+span*.26} Z`;
-  const fill=st.job?.kind==='fill'?st.job.progress/100:(['curing','review','complete'].includes(st.stage)?1:0);
+  const fill=production.fill;
   const reserve=st.broken+st.removed+st.solid;
-  const ore=st.solid>0;
+  const ore=st.solid>0 && production.released<2;
   const bottomCentre=floor-g.crosscutHeight*scale/2, upperCentre=top-g.crosscutHeight*scale/2;
   const cutAt=(cy:number)=>`M${wall-g.haulWidth*scale/2} ${cy} q0 -15 15 -15 h${g.haulWidth*scale-30} q15 0 15 15 v${g.haulHeight*scale-15} h-${g.haulWidth*scale}z`;
   return <Paper title="沿倾向的 A—A′ 竖剖面" summary="从负X向正X看。上部凿岩巷与下部出矿巷分处两个标高，从右侧下盘通向倾斜的采场。沿走向的车辆运输巷仅见断面。">
     {id=><>
       <defs><clipPath id={id+'-panel'}><path d={cavity}/></clipPath></defs>
-      <Stamp x={19} y={24} text="A—A′   由 −X 望 +X · 下盘在右"/>
+      <Stamp x={19} y={24} text="A—A′ · 分区 2   由 −X 望 +X · 下盘在右"/>
       <path d={`M ${centre-38} 40 L ${draw-52} 291 M ${centre+51} 40 L ${draw+37} 291`} stroke="#a17e54" opacity=".55" strokeDasharray="5 5" fill="none"/>
       <path d={cavity} fill={ore?`url(#${id}-ore)`:'#0c1a20'} stroke="#d0a26c" strokeWidth="2"/>
       <g clipPath={`url(#${id}-panel)`}>
-        {st.broken>0&&<path d={`M ${draw-74} ${floor} l74 ${span*.64*st.broken/reserve} 74 ${-span*.64*st.broken/reserve} Z`} fill={`url(#${id}-broken)`}/>}
+        {!ore&&st.broken>0&&<path d={`M ${draw-74} ${floor} l74 ${span*.64*st.broken/reserve} 74 ${-span*.64*st.broken/reserve} Z`} fill={`url(#${id}-broken)`}/>}
         {fill>0&&<rect x={draw-80} y={floor+span*fill} width="180" height={-span*fill} fill={`url(#${id}-fill)`}/>}
       </g>
-      <Drift path={`M ${centre} ${upperCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
-      <Drift path={`M ${draw} ${bottomCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
+      <Drift path={`M ${wall-(wall-centre)*production.prep} ${upperCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
+      <Drift path={`M ${wall-(wall-draw)*production.prep} ${bottomCentre} H ${wall}`} width={g.crosscutHeight*scale}/>
       <path d={cutAt(floor-g.haulHeight*scale+15)} fill="#20313a" stroke="#aebfc1" strokeWidth="2"/>
       <path d={cutAt(top-g.haulHeight*scale+15)} fill="#20313a" stroke="#aebfc1" strokeWidth="2"/>
-      {[{height:top,label:'−215 m'},{height:floor,label:'−240 m'}].map(({height,label})=><g key={label}>
+      {[{height:top,label:geo.upperLevel+' m'},{height:floor,label:geo.level+' m'}].map(({height,label})=><g key={label}>
         <path d={`M ${wall+g.haulWidth*scale/2+3} ${height} H 438`} fill="none" stroke="#94aeb2" strokeWidth="1" strokeDasharray="5 4"/>
         <Stamp x={445} y={height+4} text={label}/>
       </g>)}
@@ -148,6 +157,57 @@ function SectionDrawing({st}:{st:Stope}) {
       <Station x={draw} y={bottomCentre}/>
       <text x={draw+53} y={(floor+top)/2+16} className="s01a-note">{fill>0?'充填体':ore?'原位矿体':st.broken>0?'碎矿与采空区':'采空区'}</text>
       <Stamp x={20} y={318} text="剖面外沿走向通向溜井"/><Stamp x={540} y={318} text="高程基准 · 出矿中段" side="end"/>
+    </>}
+  </Paper>;
+}
+
+function ProductionSection({st}:{st:Stope}) {
+  const geo=stopeGeology(st.id),p=productionProgress(st);
+  const left=57,right=455,top=65,floor=239,width=right-left;
+  const slotEdge=left+.14*width, panelWidth=(right-slotEdge)/p.panels;
+  const openEdge=slotEdge+panelWidth*p.released;
+  const cavity=`M${left+13} ${top+8} Q92 61 135 67 T238 63 Q308 55 375 64 L${right-12} ${top+3} L${right} 118 L${right-4} 174 L${right-16} 217 L${right-27} ${floor} L${left+12} ${floor} Q44 217 53 164 T${left+13} ${top+8}Z`;
+  const mineral='#'+geo.oreColor.toString(16).padStart(6,'0');
+  const pileHeight=Math.min(42,42*st.broken/200);
+  function track(y:number) {
+    // The crosscuts approach on Z. Seen along Z their mouths project at X=0.
+    const x=(left+right)/2;
+    return <g>
+      <path d={`M${left} ${y}H${right}`} fill="none" stroke="#71838a" strokeDasharray="3 6" opacity=".55"/>
+      <path d={`M${x-15} ${y}v-7q0-10 15-10t15 10v7Z`}
+        fill={p.prep===1?'#172e39':'#493f32'} fillOpacity={.16+.84*p.prep}
+        stroke={p.prep===1?'#aec2be':'#b59b73'} strokeDasharray={p.prep===1?undefined:'4 3'} strokeWidth="1.8"/>
+    </g>;
+  }
+  return <Paper title="沿走向的采准切割回采纵剖面" summary={`${st.id}，${geo.sector}。采准 ${Math.round(p.prep*100)}%，切割 ${Math.round(p.cut*100)}%，${p.legacyRelease?'旧版整场回采':'三个回采分区已回采 '+p.released+' 个'}。原位矿石 ${st.solid} 吨，崩落矿石 ${st.broken} 吨。`}>
+    {id=><>
+      <defs><clipPath id={id+'-work'}><path d={cavity}/></clipPath></defs>
+      <Stamp x={18} y={25} text={'沿走向展开 · '+geo.sector}/>
+      <Stamp x={542} y={25} side="end" text={st.id+' / '+geo.level+' m'}/>
+      <path d={cavity} fill="#0b1820" stroke="#be9d72" strokeWidth="2"/>
+      <g clipPath={`url(#${id}-work)`}>
+        <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={`url(#${id}-ore)`}/>
+        <rect x={left-8} y={top-12} width={width+16} height={floor-top+20} fill={mineral} opacity=".12"/>
+        {p.cut>0 && <rect x={left-8} y={floor-(floor-top+12)*p.cut} width={slotEdge-left+8} height={floor-top+16} fill="#102027"/>}
+        {p.released>0 && <rect x={slotEdge-.5} y={top-12} width={openEdge-slotEdge+1} height={floor-top+18} fill="#102027"/>}
+        {Array.from({length:p.panels-1},(_,i)=>slotEdge+(i+1)*panelWidth).map(x=><line key={x} x1={x} y1={top} x2={x} y2={floor} stroke="#b8a077" strokeDasharray="5 6" opacity=".8"/>)}
+        {p.cut>0 && <path d={`M${slotEdge} ${floor}V${floor-(floor-top)*p.cut}`} stroke="#b3c4b8" strokeWidth="1.5"/>}
+        {st.broken>0&&<path d={`M${left} ${floor} L${openEdge-panelWidth*.82} ${floor-pileHeight*.45} L${openEdge-panelWidth*.5} ${floor-pileHeight} L${openEdge-panelWidth*.25} ${floor-pileHeight*.7} L${openEdge} ${floor}Z`} fill={`url(#${id}-broken)`}/>}
+        {p.fill>0&&<rect x={left-8} y={floor-(floor-top+15)*p.fill} width={width+16} height={floor-top+19} fill={`url(#${id}-fill)`}/>}
+      </g>
+      {track(top-7)}{track(floor+6)}
+      <Note x={465} y={62} title={geo.upperLevel+' m'} leader="M452 58h9"/>
+      <Note x={465} y={251} title={geo.level+' m'} leader="M452 245h9"/>
+      <Stamp x={18} y={48} text="拱口为穿脉巷投影"/>
+      {[0,1,2].map(i=><g key={i}>
+        <path d={`M${slotEdge+i*panelWidth+6} 266v4h${panelWidth-12}v-4`} stroke={i<p.released?'#89af9e':'#827556'} fill="none"/>
+        {!p.legacyRelease&&<text x={slotEdge+(i+.5)*panelWidth} y={292} textAnchor="middle" className="s01a-small">{'分区 '+(i+1)}</text>}
+      </g>)}
+      {p.legacyRelease&&<text x={(slotEdge+right)/2} y={292} textAnchor="middle" className="s01a-small">旧版整场回采</text>}
+      <text x={left+(slotEdge-left)/2} y={292} textAnchor="middle" className="s01a-small">切割区</text>
+      <Stamp x={18} y={323} text={'原位 '+st.solid.toLocaleString('zh-CN')+' t'}/>
+      <Stamp x={280} y={323} side="middle" text={'崩落 '+st.broken.toLocaleString('zh-CN')+' t'}/>
+      <Stamp x={542} y={323} side="end" text={'充填 '+Math.round(p.fill*100)+'%'}/>
     </>}
   </Paper>;
 }
@@ -222,23 +282,25 @@ function TipSection({state,st}:{state:State;st:Stope}) {
   </Paper>;
 }
 
-export default function S01Atlas({state}:{state:State}) {
-  const [plate,setPlate]=useState<Plate>('plan');
-  const st=state.stopes.find(item=>item.id==='S-01');
+export default function S01Atlas({state,selected='S-01'}:{state:State;selected?:string}) {
+  const st=state.stopes.find(item=>item.id===selected);
+  const [plate,setPlate]=useState<Plate>(()=>st?.stage==='ready'?'plan':'work');
   if(!st)return null;
-  const titles:Record<Plate,string>={plan:'运输平面',section:'采场剖面',tip:'卸矿站剖面'};
-  return <section className="s01a" aria-label="S-01 平剖对照图">
-    <div className="s01a-heading"><div><h3>采场平剖图</h3><p>S-01 · −240 m 中段</p></div><span>{stageLabels[st.stage]}</span></div>
+  const geo=stopeGeology(selected);
+  const titles:Record<Plate,string>={work:'回采纵剖',plan:'运输平面',section:'倾向剖面',tip:'卸矿站剖面'};
+  return <section className="s01a" aria-label={selected+' 平剖对照图'}>
+    <div className="s01a-heading"><div><h3>采场平剖图</h3><p>{selected} · {geo.veinName} {geo.sector} · {geo.level} m 中段</p></div><span>{stopeStatus(state,st)}</span></div>
     <div className="s01a-tabs" role="group" aria-label="选择图纸">
-      {(['plan','section','tip'] as const).map(view=><button type="button" key={view} aria-pressed={view===plate} onClick={()=>setPlate(view)}>{titles[view]}</button>)}
+      {(['work','plan','section','tip'] as const).map(view=><button type="button" key={view} aria-pressed={view===plate} onClick={()=>setPlate(view)}>{titles[view]}</button>)}
     </div>
     <div className="s01a-pair" data-plate={plate}>
-      {plate!=='tip'&&<>
+      {plate==='work'&&<figure><figcaption>采准、切割与回采 · 沿走向示意</figcaption><ProductionSection st={st}/></figure>}
+      {(plate==='plan'||plate==='section')&&<>
         <figure className="s01a-plan"><figcaption>下部运输平面</figcaption><PlanDrawing st={st} grizzly={state.grizzly}/></figure>
         <figure className="s01a-section"><figcaption>A—A′ 采场剖面</figcaption><SectionDrawing st={st}/></figure>
       </>}
       {plate==='tip'&&<figure><figcaption>卸矿支巷纵剖 · 碎石机{breakerStatus(state)}</figcaption><TipSection state={state} st={st}/></figure>}
     </div>
-    <p className="s01a-foot">{plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
+    <p className="s01a-foot">{plate==='work'?'切割区位于走向一端。棕色斜纹为原位矿石，深色区域为已形成的空间，底部碎块等待运出，绿色区域为充填体。':plate==='tip'?'小块穿过格筛进入溜井。大块留在筛上，待车辆离开后由筛侧碎石机破小，过筛后计入溜井存矿。':plate==='plan'?'重车经过支巷口后停车换向，倒入卸矿硐室。格筛位于支巷尽头，主运输巷在交叉口保持畅通。':'A—A′ 穿过中间分区的出矿点和下盘运输巷，箭头指向 +X。溜井在这条剖面线之外。'}</p>
   </section>;
 }

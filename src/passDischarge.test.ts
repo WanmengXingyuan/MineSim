@@ -83,7 +83,7 @@ it('migrates v3 without re-unloading an empty returning truck or losing a loaded
     const {grizzly:_grizzly,pass:_pass,...legacy}=s;
     const old={...legacy,version:3,stopes:s.stopes.map(({unload:_old,...st})=>st)};
     const migrated=parseSave(old);
-    expect(migrated.version).toBe(6);
+    expect(migrated.version).toBe(7);
     expect(migrated.stopes[0].unload).toBeNull();
     expect(tick(migrated,.25).stopes[0].unload?.phase).toBe(load?'raise':undefined);
     expect(ledger(migrated)).toBeCloseTo(3600,8);

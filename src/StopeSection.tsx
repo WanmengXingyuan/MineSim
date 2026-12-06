@@ -1,14 +1,17 @@
+import { stopeStatus } from './stopeStatus';
 import { useId, useState } from 'react';
-import { mine, stageLabels } from './engine';
+import { mine, productionProgress } from './engine';
+import { stopeGeology } from './geology';
 import type { State, Stope } from './engine';
 import './section.css';
 
-type Feature = 'ore' | 'drift' | 'drawpoint' | 'haulage';
+type Feature = 'ore' | 'drift' | 'cut' | 'drawpoint' | 'haulage';
 type SectionProps = { state: State; selected: string };
 
 const features: { id: Feature; name: string }[] = [
   { id: 'ore', name: '采场边界' },
   { id: 'drift', name: '凿岩分段' },
+  { id: 'cut', name: '切割空间' },
   { id: 'drawpoint', name: '出矿点' },
   { id: 'haulage', name: '运输巷' },
 ];
@@ -28,6 +31,7 @@ function describeMaterial(st: Stope) {
   if (st.stage === 'curing') return `充填体已就位，养护进度 ${Math.floor(st.cure)}%`;
   if (st.stage === 'review') return '养护演示完成，充填体等待验收';
   if (st.stage === 'complete') return '充填体已验收';
+  if (st.solid > 0 && st.broken > 0) return `原位 ${tonnes(st.solid)} · 待出矿 ${tonnes(st.broken)}`;
   if (st.solid > 0) return `原位矿石 ${tonnes(st.solid)}`;
   if (st.broken > 0) return `采场内崩落矿石 ${tonnes(st.broken)}`;
   return '场内矿石已移出，采空区显露';
@@ -40,9 +44,14 @@ function featureDescription(feature: Feature, st: Stope, level: number) {
     case 'drift':
       if (st.stage === 'planned') return '采准阶段将下盘的分段巷道与矿体连通。虚线标出拟形成的作业通道。';
       return '上部穿脉巷道连至矿体内的凿岩作业位置。上部和下部通道分别承担作业与出矿功能。';
+    case 'cut': {
+      const p=productionProgress(st);
+      if(p.cut<1) return p.cut>0?`切割空间已形成 ${Math.floor(p.cut*100)}%。到「回采纵剖」可看它沿高度贯通。`:'切割空间在本切面外，位于沿走向的起始端。上下通道完成采准后才能开始切割。';
+      return `切割空间已贯通。沿走向已回采 ${p.released} / ${p.panels} 个单元。本切面穿过第二区。`;
+    }
     case 'drawpoint':
-      if (st.solid > 0) return '下部通道与采场底部相交。矿石崩落后在这里进入出矿环节。';
       if (st.broken > 0) return `底部还留有 ${tonnes(st.broken)} 崩落矿石。装运开始后，这部分库存按每次实际装载量下降。`;
+      if (st.solid > 0) return '下部通道与采场底部相交。矿石崩落后在这里进入出矿环节。';
       return '场内崩落矿石已移出。充填时，下部口部的隔挡约束浆体，图中绿色纹理随充填进度自底部上升。';
     case 'haulage':
       return `下部穿脉巷道接入 ${level} m 中段的沿脉运输巷，矿石在此转入沿走向的线路。剖面只截到巷道断面，溜井与主井位于图面外。`;
@@ -54,7 +63,9 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
 }) {
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const url = (part: string) => `url(#${id}-${part})`;
-  const developing = st.stage === 'planned';
+  const p=productionProgress(st);
+  const profile=stopeGeology(st.id);
+  const oreTone='#'+profile.oreColor.toString(16).padStart(6,'0');
   const fillRatio = st.job?.kind === 'fill' ? st.job.progress / 100 :
     ['curing', 'review', 'complete'].includes(st.stage) ? 1 : 0;
   const pileRatio = Math.min(1, st.broken / reserve);
@@ -66,7 +77,8 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     L 436 ${pileShoulder - 4 * pileRatio} L 462 ${pileShoulder + 12 * pileRatio}
     L 495 ${pileShoulder + 31 * pileRatio} L 505 ${floor} Z`;
   const fillTop = floor - (floor - crown) * fillRatio;
-  const driftClass = developing ? 'ss-drive ss-planned' : 'ss-drive';
+  // This transverse slice intersects the middle of the three strike panels.
+  const solidHere=p.released<2 && st.solid>0;
 
   function callout(key: Feature, x: number, y: number, path: string, name: string) {
     return <g className={`ss-note ${feature === key ? 'is-selected' : ''}`} onClick={() => onPick(key)}>
@@ -111,10 +123,10 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     {/* The thin band continues beyond the limits of this particular mining panel. */}
     <path d="M264 0h120l23 72h-110z M398 294h94l24 61h-91z" fill="#b49c71" />
     <path d="M264 0h120l23 72h-110z M398 294h94l24 61h-91z" fill={url('ore')} opacity=".73" />
-    <path d={panel} fill={st.solid > 0 ? '#bf8e50' : '#35494d'} />
+    <path d={panel} fill="#35494d" />
     <g clipPath={url('panel')}>
-      {st.solid > 0 && <rect x="280" y={crown} width="220" height={floor-crown} fill={url('ore')} />}
-      {st.broken > 0 && <><path d={rubble} fill="#a67441" /><path d={rubble} fill={url('broken')} stroke="#ecd09a" strokeWidth="1.5" /></>}
+      {solidHere && <><path d={panel} fill={oreTone}/><path d={panel} fill={url('ore')}/></>}
+      {!solidHere && st.broken > 0 && <><path d={rubble} fill="#a67441" /><path d={rubble} fill={url('broken')} stroke="#ecd09a" strokeWidth="1.5" /></>}
       {fillRatio > 0 && <>
         <rect x="290" y={fillTop} width="210" height={floor-fillTop} fill="#76aca1" />
         <rect x="290" y={fillTop} width="210" height={floor-fillTop} fill={url('fill')} />
@@ -124,13 +136,17 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     <path d="M264 0l33 72 21 47 23 48 15 36 21 47 21 44 27 61M384 0l23 72 28 68 19 44 13 40 25 70 24 61" stroke="#645f4c" fill="none" strokeWidth="1.6" />
     <path d={panel} fill="transparent" className={`ss-panel-outline ${feature === 'ore' ? 'is-selected' : ''}`} onClick={() => onPick('ore')} />
 
-    <g className={driftClass}>
+    <g className="ss-drive ss-planned">
       <path d="M148 84H356v14H148z" />
       <path d="M148 278h270v16H148z" />
     </g>
+    {p.prep>0 && <g className="ss-drive">
+      <rect x={148} y={84} width={208*p.prep} height={14} fill="#324849"/>
+      <rect x={148} y={278} width={270*p.prep} height={16} fill="#324849"/>
+    </g>}
     {/* The two end-on drifts are in footwall rock. The lower one connects to the hauling level. */}
     {[98, 294].map(bottom => <path key={bottom} d={`M130 ${bottom}v-10a12 12 0 0 1 24 0v10z`} className="ss-end-drift" />)}
-    {!developing && <path d="M156 95h194m-194 195h253" className="ss-floor-line" />}
+    {p.prep>=1 && <path d="M156 95h194m-194 195h253" className="ss-floor-line" />}
     {fillRatio > 0 && <path d="M389 276v19m4-19v19" stroke="#367270" strokeWidth="3" />}
     <g className="ss-feature-focus" aria-hidden="true">
       {feature === 'drift' && <rect x="125" y="72" width="237" height="32" rx="7" />}
@@ -143,6 +159,7 @@ function SectionDrawing({ st, reserve, level, feature, onPick }: {
     <g className="ss-datum">
       <path d="M13 294h111" />
       <text x="18" y="285">{level} m</text>
+      <path d="M13 98h111" /><text x="18" y="91">{profile.upperLevel} m</text>
     </g>
     {callout('drift', 33, 50, 'M124 47h60l46 44', '上部作业巷')}
     {callout('ore', 541, 68, 'M537 65h-50l-65 51', '采场边界')}
@@ -159,13 +176,19 @@ export default function StopeSection({ state, selected }: SectionProps) {
   const st = state.stopes.find(item => item.id === selected);
   const meta = mine.stopes.find(item => item.id === selected);
   if (!st || !meta) return null;
+  const p=productionProgress(st);
   return <section className="stope-section" aria-label={`${selected} 采场工程剖面`}>
     <header className="ss-header">
-      <div><b>{selected}</b><h3>沿倾向剖面</h3></div>
-      <span>{meta.level} m 中段 · {selected==='S-01'?'概念剖面由 +X 望 −X，下盘在左':'概念示意'}</span>
+      <div><b>{selected}</b><h3>沿倾向剖面 · 第二区</h3></div>
+      <span>{stopeGeology(st.id).veinName} · {stopeGeology(st.id).sector} · 由 +X 望 −X</span>
     </header>
     <SectionDrawing st={st} reserve={meta.reserve} level={meta.level} feature={feature} onPick={setFeature} />
-    <div className="ss-caption"><span>{stageLabels[st.stage]}</span><strong>{describeMaterial(st)}</strong></div>
+    <div className="ss-strike-key" aria-label="本剖面沿走向的位置">
+      <small>走向 −X → +X</small>
+      <span className={p.cut===1?'open':''}>切割端</span>
+      {[1,2,3].map(n=><span key={n} className={`${p.fill>0?'filled':p.released>=n?'open':''} ${n===2?'here':''}`}>{n===2?'Ⅱ · 本切面':['Ⅰ','','Ⅲ'][n-1]}</span>)}
+    </div>
+    <div className="ss-caption"><span>{stopeStatus(state,st)}</span><strong>{describeMaterial(st)}</strong></div>
     <div className="ss-features" role="group" aria-label="剖面讲解点">
       {features.map(item => <button type="button" key={item.id} aria-pressed={feature === item.id} onClick={() => setFeature(item.id)}>{item.name}</button>)}
     </div>

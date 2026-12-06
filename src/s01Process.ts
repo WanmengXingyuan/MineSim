@@ -1,56 +1,174 @@
 import * as T from 'three';
 import {S01_LAYOUT as L} from './s01Layout';
-import {sequence} from './s01Rock';
-import type {State,Stope} from './engine';
+import {sequence,sectionAt} from './s01Rock';
+import {batchGalleryFixtures} from './s01RenderBudget';
+import {jobBlocked,productionProgress,type State,type Stope} from './engine';
+import {createFaceCarrier,kit} from './productionEquipment';
+import {faceHeight,faceZ,headingSurfaceZ,panelBounds} from './productionBody';
+import {stopeGeology} from './geology';
+import {createReleaseTrace,upperDriftSection} from './productionSection';
 
-// The fixed access openings are shared with the exhibits' engineering drawings.
-// Only the work equipment and residue indicators change with the simulation stage.
-export function createProcessEquipment(){
-  const group=new T.Group(),rig=new T.Group();group.add(rig);
-  const steel=new T.MeshStandardMaterial({color:0x53636c,metalness:.45,roughness:.58});
-  const ochre=new T.MeshStandardMaterial({color:0xcb9846,roughness:.66,metalness:.2});
-  const black=new T.MeshStandardMaterial({color:0x292e30,roughness:1});
-  const glass=new T.MeshStandardMaterial({color:0x829fa4,metalness:.38,roughness:.34});
-  const lamp=new T.MeshStandardMaterial({color:0xffdb92,emissive:0xffc47f,emissiveIntensity:2});
-  const box=(w:number,h:number,d:number,x:number,y:number,z:number,m:T.Material,p=rig)=>{
-    const b=new T.Mesh(new T.BoxGeometry(w,h,d),m);b.position.set(x,y,z);b.castShadow=b.receiveShadow=true;p.add(b);return b;
-  };
-  box(1.55,.48,3.3,0,.72,0,ochre);
-  box(1.2,.75,.91,.15,1.35,.67,glass);
-  box(1.47,.12,1.2,.15,1.78,.67,ochre);
-  box(.89,.77,1.31,-.24,1.14,-.74,ochre);
-  for(const x of [-.8,.8])for(const z of [-.94,1]){
-    const wheel=new T.Mesh(new T.CylinderGeometry(.41,.41,.31,10),black);wheel.rotation.z=Math.PI/2;wheel.position.set(x,.41,z);rig.add(wheel);
+export type WorkShot='heading'|'slot'|'rig'|'recovery'|'air'|'draw'|'paste';
+export function workShot(st:Stope):WorkShot{
+  if(st.stage==='planned')return 'heading';
+  if(st.stage==='prepared')return 'slot';
+  if(st.stage==='cut'||st.job?.kind==='drill')return 'rig';
+  if(st.stage==='drilled')return 'recovery';
+  if(st.stage==='ventilating')return st.contaminant>61&&st.broken>0?'recovery':'air';
+  if(st.stage==='ready')return 'draw';
+  return 'paste';
+}
+export const longitudinalShot=(s:WorkShot)=>s==='rig'||s==='slot'||s==='recovery'||s==='paste';
+export const panelWorkX=[-3.9,.45,4.55];
+export function workFocus(st:Stope,shot:WorkShot){
+  const {prep,panel,cut}=productionProgress(st);
+  if(shot==='heading'){
+    const face=faceZ(prep);
+    return {eye:[2.62,2.12,face+8.05],at:[-.54,1.14,face+3.35],fov:68};
   }
-  const boom=new T.Group();boom.position.set(.42,1.14,-.47);rig.add(boom);
-  box(.21,.24,2,.0,0,-.82,steel,boom);box(.16,.16,1.45,0,.18,-2.05,ochre,boom);
-  box(.3,.18,.16,.56,1.13,-1.64,lamp);
-  const monitorHousing=box(.23,.61,.37,-2.81,1.52,5.56,steel,group);
-  const signal=new T.MeshStandardMaterial({color:0x55c3b3,emissive:0x55c3b3,emissiveIntensity:1.15});
-  box(.1,.17,.23,monitorHousing.position.x+.145,1.62,5.56,signal,group);
-  const fogTex=document.createElement('canvas');fogTex.width=fogTex.height=64;
-  const ctx=fogTex.getContext('2d')!,grad=ctx.createRadialGradient(32,32,1,32,32,31);
-  grad.addColorStop(0,'rgba(255,255,255,0.90)');grad.addColorStop(.45,'rgba(255,255,255,0.52)');grad.addColorStop(1,'rgba(255,255,255,0)');
+  if(shot==='rig'){
+    const face=panelWorkX[panel-1];
+    return {eye:[face+1.0,L.upperY+2.06,L.upperOreZ+7.40],at:[face+2.85,L.upperY+1.02,L.upperOreZ-.17],fov:37};
+  }
+  if(shot==='air')return {eye:[2.25,2.02,10.1],at:[-1.57,2.56,5.75],fov:59};
+  if(shot==='draw')return {eye:[2.30,2.38,8.65],at:[-.18,1.35,.23],fov:63};
+  if(shot==='slot'){
+    const y=T.MathUtils.clamp(cut*faceHeight,3.5,27),s=sectionAt(y),x=-s.rx*.76;
+    return {eye:[x-3.4,y+2.15,s.z+18.4],at:[x,y,s.z],fov:43};
+  }
+  const aim=shot==='recovery'?[-1.1,0,1.1][panel-1]??0:0;
+  return {eye:[aim+4.8,19.6,52.6],at:[aim,15.5,3.24],fov:46};
+}
+
+export function createProcessEquipment(profile:ReturnType<typeof stopeGeology>,map:T.Texture){
+  const group=new T.Group(),workPlant=new T.Group(),sectionPlant=new T.Group();group.add(workPlant,sectionPlant);
+  const k=kit(),{box,cylinder,hose,steel,black,paint,chrome}=k;
+  const rig=createFaceCarrier(k);group.add(rig.group);
+  const faceLamp=new T.SpotLight(0xffe6bf,56,11,.85,.67,2);
+  faceLamp.position.set(-.38,2.04,-1.32);faceLamp.target.position.set(.1,1.12,-4.5);
+  rig.group.add(faceLamp,faceLamp.target);
+  const header=upperDriftSection(map,k);group.add(header.group);
+  const trace=createReleaseTrace(profile.seed,profile.oreColor);group.add(trace.ore);
+  const supports=Array.from({length:7},(_,i)=>{
+    const y=i<4?0:L.upperY,z=i<4?5+i*3.45:8+(i-4)*3.15;
+    const g=new T.Group();g.position.set(0,y,z);workPlant.add(g);
+    const r=i<4?3.2:2.9;
+    for(const side of [-1,1]){
+      for(const [a,h,tilt] of [[.91,3.15,.20],[.72,4.25,.68]]){
+        const pl=box(g,steel,[side*r*a,h,0],[.085,.295,.30]);pl.rotation.z=side*tilt;
+        cylinder(g,chrome,[side*r*a-.065*side,h,0],[side*r*a+.09*side,h+.11,0],.050);
+      }
+    }
+    for(const x of [-.93,.94]){
+      const h=i<4?5.00:4.74;
+      box(g,steel,[x,h,0],[.28,.06,.32]);cylinder(g,chrome,[x,h-.075,0],[x,h+.08,0],.049);
+    }
+    batchGalleryFixtures(g);
+    return {g,z,upper:i>=4};
+  });
+  // The instrument and discharge outlet are on the shoulder, away from the loader lane.
+  const monitor=new T.Group();monitor.position.set(-2.67,1.24,5.3);workPlant.add(monitor);
+  box(monitor,steel,[0,.18,0],[.22,.68,.53]);
+  box(monitor,black,[.129,.27,.005],[.049,.41,.39]);
+  const signal=k.mat(0x87c7a0);signal.emissiveIntensity=.85;
+  box(monitor,signal,[.158,.32,.02],[.018,.14,.25]);
+  for(const z of [-.10,.02,.14])box(monitor,chrome,[.157,.12,z],[.025,.05,.05]);
+  hose(monitor,black,[[.04,-.17,.09],[.02,-.43,.09],[-.15,-.54,.37]],.027);
+  const duct=new T.Group();duct.position.set(-1.64,4.36,6.48);workPlant.add(duct);
+  cylinder(duct,k.mat(0x526970),[0,0,0],[0,-.18,-1.10],.35,.38,18);
+  const rim=k.mat(0x89908a,.6,.35);
+  cylinder(duct,rim,[0,-.17,-1.1],[0,-.18,-1.18],.402,.402,18);
+  cylinder(duct,black,[0,-.18,-1.179],[0,-.18,-1.185],.337,.337,18);
+  for(const x of [-.21,0,.21])box(duct,steel,[x,-.18,-1.20],[.025,x===0?.66:.53,.025]);
+  batchGalleryFixtures(duct);
+  const telltales=[-.20,-.03,.135].map((x,i)=>{
+    const trail=new T.Group();trail.position.set(x,-.35,-1.18);duct.add(trail);
+    const strip=box(trail,paint,[0,-.13,0],[.063,.26,.014]);strip.rotation.z=.16*i;
+    return trail;
+  });
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+  const ctx=canvas.getContext('2d')!,grad=ctx.createRadialGradient(32,32,1,32,32,31);
+  grad.addColorStop(0,'rgba(255,255,255,0.85)');grad.addColorStop(.48,'rgba(255,255,255,0.38)');grad.addColorStop(1,'rgba(255,255,255,0)');
   ctx.fillStyle=grad;ctx.fillRect(0,0,64,64);
-  const fogMaterial=new T.SpriteMaterial({map:new T.CanvasTexture(fogTex),color:0xb39d83,transparent:true,depthWrite:false,opacity:0});
-  const residue=new T.Group();group.add(residue);
-  const rand=sequence(831);
-  for(let i=0;i<17;i++){
-    const puff=new T.Sprite(fogMaterial),width=1.85+rand()*2;
-    puff.position.set((rand()-.5)*4.3,1+rand()*3,rand()*10.2);puff.scale.set(width,width*.78,1);residue.add(puff);
+  const mistMat=new T.SpriteMaterial({map:new T.CanvasTexture(canvas),color:0xc4b39b,depthWrite:false,transparent:true});
+  const residue=new T.Group();workPlant.add(residue);
+  const rnd=sequence(profile.seed);
+  for(let i=0;i<20;i++){
+    const puff=new T.Sprite(mistMat),w=1.3+rnd()*2.4;
+    puff.position.set((rnd()-.5)*4.9,.9+rnd()*2.8,rnd()*7.3);puff.scale.set(w,w*.76,1);
+    residue.add(puff);
   }
-  function update(st:Stope,state:State){
-    const p=(st.job?.progress??0)/100;
-    const drilling=st.job?.kind==='drill',preparing=st.job?.kind==='prepare';
-    rig.visible=preparing||drilling||st.stage==='prepared';
-    rig.position.set(-.55,L.upperY+.07,L.upperOreZ+(preparing?14-10*p:3.7));
-    // Only actual job progress moves the plant. The boom rests between operations.
-    boom.rotation.x=drilling?.12+.20*p:.03;
+
+  // Components visible in the longitudinal exposure and from the working level.
+  const pipework=new T.Group(),stream=new T.Group();sectionPlant.add(pipework,stream);
+  const pipeMat=k.mat(0x8f9f97,.59,.38),flange=k.mat(0x53625e,.53,.48);
+  const deliveryY=29.3,deliveryZ=3.15;
+  cylinder(pipework,pipeMat,[8.15,deliveryY,deliveryZ],[-.22,deliveryY,deliveryZ],.166,.166,14);
+  for(let x=.4;x<7.9;x+=1.72){
+    cylinder(pipework,flange,[x-.050,deliveryY,deliveryZ],[x+.050,deliveryY,deliveryZ],.225,.225,14);
+    box(pipework,steel,[x,deliveryY+.28,deliveryZ],[.11,.56,.10]);
+  }
+  hose(pipework,pipeMat,[[-.21,deliveryY,deliveryZ],[-.49,deliveryY-.15,deliveryZ],[-.56,deliveryY-.39,deliveryZ],[-.56,deliveryY-.66,deliveryZ]],.164);
+  box(pipework,paint,[.63,deliveryY+.28,deliveryZ],[.19,.28,.19]);
+  const wheel=k.mesh(pipework,new T.TorusGeometry(.22,.035,6,14),paint,[.63,deliveryY+.48,deliveryZ]);wheel.rotation.x=Math.PI/2;
+  const chute=cylinder(stream,k.mat(0xa4aaa2,.9,.04),[0,0,0],[0,1,0],.092,.127,9);
+  const ripples=[0,1,2].map(i=>{
+    const material=k.mat(0xabafa3-i*0x050403,.91,.04);
+    const r=k.mesh(stream,new T.TorusGeometry(.63,.035,6,32),material,[0,0,0]);r.rotation.x=-Math.PI/2;return r;
+  });
+  // A low bulkhead spans the drawpoint connector only after the final truck clears.
+  const bulkhead=new T.Group();bulkhead.position.set(0,0,2.52);workPlant.add(bulkhead);
+  const concrete=k.mat(0x7f8782,.94,.03);
+  box(bulkhead,concrete,[0,1.0,0],[5.45,2.0,.46]);
+  for(const x of [-2.36,-1.18,0,1.18,2.36]){
+    box(bulkhead,steel,[x,.99,.27],[.106,1.98,.087]);
+    cylinder(bulkhead,steel,[x,.17,.41],[x,1.25,.26],.051);
+  }
+  for(const y of [.45,1.42])box(bulkhead,steel,[0,y,.31],[5.35,.09,.077]);
+  batchGalleryFixtures(bulkhead);batchGalleryFixtures(pipework);
+  const up=new T.Vector3(0,1,0),axis=new T.Vector3(),top=new T.Vector3(-.56,deliveryY-.64,deliveryZ),end=new T.Vector3();
+
+  function update(st:Stope,state:State,time=state.time,section=false){
+    const p=productionProgress(st),shot=workShot(st);
+    trace.update(st,state,time);header.group.visible=section&&p.prep>.56;
+    const retreat=p.cut*faceHeight>=L.upperY?sectionAt(L.upperY).rx*Math.min(.987,Math.max(.83,.93*profile.widthFactor))*panelBounds[p.released+1]:-10;
+    header.update(p.prep,retreat);faceLamp.visible=!section;
+    rig.group.visible=shot==='heading'&&!section||shot==='rig'||shot==='slot';
+    if(rig.group.visible){
+      const lower=shot==='heading';
+      const face=shot==='slot'?-5.75:panelWorkX[p.panel-1];
+      if(lower){rig.group.position.set(-.90,.05,faceZ(p.prep)+4.60);rig.group.rotation.y=0;}
+      else{rig.group.position.set(face+3.9,L.upperY+.05,L.upperOreZ-.23);rig.group.rotation.y=Math.PI/2;}
+      const origin=rig.group.position;
+      rig.pose(lower?p.prep:shot==='slot'?p.cut:p.drill,!lower,Boolean(st.job),lower
+        ?(x,y)=>headingSurfaceZ(p.prep,x+origin.x,y+origin.y,profile.seed%73)-origin.z:undefined);
+    }
+    workPlant.visible=!section;
+    for(const support of supports)support.g.visible=support.z>faceZ(p.prep,support.upper)+.45;
+    duct.visible=p.prep>=.83;monitor.visible=p.prep>=.82;
+    telltales.forEach((trail,i)=>{trail.rotation.x=state.systems.fan?1.01+.17*Math.sin(3.4*time+i):0;});
     const haze=st.contaminant/100;
-    residue.visible=st.stage==='ventilating'&&haze>.004;
-    fogMaterial.opacity=.40*Math.sqrt(haze);
-    const color=st.stage==='ventilating'?(state.systems.fan?0xffbb48:0xd76253):st.inspected?0x75cfa5:0x687779;
+    residue.visible=st.stage==='ventilating'&&haze>.003;
+    if(residue.visible){
+      mistMat.opacity=.48*Math.sqrt(haze);
+      residue.position.z=state.systems.fan?.35*Math.sin(time*.81):0;
+    }
+    const color=st.stage==='ventilating'?(state.systems.fan?0xffb651:0xc94739):st.inspected?0x79c990:0x657679;
     signal.color.setHex(color);signal.emissive.setHex(color);
+    const filling=st.job?.kind==='fill';
+    sectionPlant.visible=filling||p.fill>0||st.stage==='empty';
+    bulkhead.visible=Boolean(filling||p.fill>0);
+    stream.visible=Boolean(filling&&p.fill<.95&&!jobBlocked(state,st));
+    if(stream.visible){
+      const face=p.fill*faceHeight;end.set(-.56,Math.max(.05,face),Math.min(deliveryZ,face*.22+.02));
+      axis.subVectors(top,end);chute.scale.y=axis.length();chute.position.copy(end).lerp(top,.5);
+      // Unit cylinder starts at its centre, not its lower attachment.
+      chute.quaternion.setFromUnitVectors(up,axis.normalize());
+      ripples.forEach((ring,i)=>{
+        const t=(time*.70+i/3)%1,r=.16+.89*t;
+        ring.position.copy(end);ring.position.y+=.035;ring.scale.set(r,r*.68,1);
+      });
+    }
   }
   return {group,update};
 }

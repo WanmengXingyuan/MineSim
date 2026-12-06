@@ -13,7 +13,6 @@
       "name": "一号采场",
       "level": -240,
       "x": -46,
-      "y": -178,
       "z": 0,
       "reserve": 600,
       "prerequisite": null
@@ -23,7 +22,6 @@
       "name": "二号采场",
       "level": -240,
       "x": 20,
-      "y": -178,
       "z": 0,
       "reserve": 600,
       "prerequisite": "S-01"
@@ -33,7 +31,6 @@
       "name": "三号采场",
       "level": -240,
       "x": 86,
-      "y": -178,
       "z": 0,
       "reserve": 600,
       "prerequisite": "S-02"
@@ -43,7 +40,6 @@
       "name": "四号采场",
       "level": -360,
       "x": -46,
-      "y": -298,
       "z": -26,
       "reserve": 600,
       "prerequisite": "S-03"
@@ -53,7 +49,6 @@
       "name": "五号采场",
       "level": -360,
       "x": 20,
-      "y": -298,
       "z": -26,
       "reserve": 600,
       "prerequisite": "S-04"
@@ -63,7 +58,6 @@
       "name": "六号采场",
       "level": -360,
       "x": 86,
-      "y": -298,
       "z": -26,
       "reserve": 600,
       "prerequisite": "S-05"
@@ -71,6 +65,8 @@
   ],
   "simulation": {
     "prepareDuration": 12,
+    "cutDuration": 10,
+    "panelsPerStope": 3,
     "drillDuration": 14,
     "fillDuration": 14,
     "cureDuration": 24,

@@ -56,13 +56,15 @@ function cavity(x:number,y:number,z:number){
   const heading=Math.max(arch(x,y,L.crosscutWidth,L.crosscutHeight),L.drawZ-.8-z,z-L.transferZ);
   const haul=Math.max(arch(z-L.transferZ,y,L.haulWidth,L.haulHeight),TIP.haulWest-x,x-15);
   const upper=Math.max(arch(x,y-L.upperY,5.8,4.9),L.upperOreZ-5-z,z-L.transferZ-1);
+  const faceDrift=Math.max(arch(z-L.upperOreZ,y-L.upperY,4.90,4.13),-9.2-x,x-10.9);
   const upperStrike=Math.max(arch(z-L.transferZ,y-L.upperY,5.9,5),-13-x,x-11);
   // A flared junction provides the physical swept space for articulated equipment.
   const bay=Math.max(arch((z-21.6)*.95,y,11.7,6.3),-5.2-x,x-10.5);
   const station=x<-17&&z>18?tippingExcavation(x,y,z):Infinity;
-  return Math.min(chamber,heading,haul,upper,upperStrike,bay,station);
+  return Math.min(chamber,heading,haul,upper,faceDrift,upperStrike,bay,station);
 }
-function density(x:number,y:number,z:number,cut:boolean){
+type SectionCut=boolean|'longitudinal';
+function density(x:number,y:number,z:number,cut:SectionCut){
   const rough=(noise(x*.8,y*.8,z*.8)-.5)*.44+(noise(x*.24,y*.26,z*.21)-.5)*.72;
   const relief=1.25*Math.sin(z*.32+x*.13)+.63*Math.sin(x*.84+z*.49);
   // The long haul drift is exposed as a smaller specimen wing, attached to the main block.
@@ -77,6 +79,7 @@ function density(x:number,y:number,z:number,cut:boolean){
   // The indoor gallery is surrounded by rock. Clipping it to the display specimen
   // would leave less than one sampling cell of wall at some corners.
   if(!cut)return gallery;
+  if(cut==='longitudinal')return Math.max(tower,gallery,z-(upperSlope*y+.49));
   return Math.max(outer,gallery,Math.min(x-0.6,y-.36),Math.min(z-(L.transferZ+.6),y-.36));
 }
 const tet=[[0,5,1,6],[0,1,2,6],[0,2,3,6],[0,3,7,6],[0,7,4,6],[0,4,5,6]];
@@ -94,7 +97,7 @@ function rockColor(x:number,y:number,z:number) {
   c.lerp(seam,clamp((.27-grain)*1.34,0,.28));
   return c.multiplyScalar(.83+.30*grain);
 }
-function buildRockGeometry(cut:boolean) {
+function buildRockGeometry(cut:SectionCut) {
   const step=.88,nx=77,ny=60,nz=67;
   const origin=new T.Vector3(-51.2,-15.28,-10.55);
   const vals=new Float32Array(nx*ny*nz);
@@ -189,8 +192,8 @@ function gallerySections(rock:T.BufferGeometry) {
 
 // The density field is deterministic. Retain CPU source data for a return from
 // the atlas or a rehearsal, while each mounted scene owns its disposable GPU buffers.
-const shellCache=new Map<boolean,{rock:T.BufferGeometry,sections:ReturnType<typeof gallerySections>}>();
-export function rockShell(cut:boolean,map:T.Texture){
+const shellCache=new Map<SectionCut,{rock:T.BufferGeometry,sections:ReturnType<typeof gallerySections>}>();
+export function rockShell(cut:SectionCut,map:T.Texture,wallColor?:number){
   let source=shellCache.get(cut);
   if(!source){
     const rock=buildRockGeometry(cut);
@@ -198,6 +201,7 @@ export function rockShell(cut:boolean,map:T.Texture){
     shellCache.set(cut,source);
   }
   const geometry=source.rock.clone(),material=rockSurface(map),group=new T.Group();
+  if(wallColor!==undefined) material.color.setHex(0xffffff).lerp(new T.Color(wallColor),.21);
   function add(geo:T.BufferGeometry){
     const mesh=new T.Mesh(geo,material);
     mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
